@@ -85,6 +85,36 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
+      {/* Ringkasan Laba Rugi (Di Luar Dividen) */}
+      <div className="bg-white rounded-2xl border border-stone-200/80 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs font-bold text-stone-900">
+            Laporan Laba Rugi Usaha (Di Luar Dividen)
+          </p>
+          <p className="text-[11px] text-stone-500">
+            Pendapatan {formatRupiah(metrics.profitLoss.operatingIncome)} − Beban{' '}
+            {formatRupiah(metrics.profitLoss.operatingExpense)} · Dividen{' '}
+            {formatRupiah(metrics.profitLoss.totalDividend)} tidak mengurangi laba
+          </p>
+        </div>
+        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 tabular-nums">
+          <span
+            className={`text-base sm:text-lg font-extrabold ${
+              metrics.profitLoss.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-600'
+            }`}
+          >
+            {formatRupiah(metrics.profitLoss.netProfit)}
+          </span>
+          <button
+            type="button"
+            onClick={() => onNavigate('cashflow')}
+            className="px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-[11px] font-semibold text-stone-700 transition"
+          >
+            Detail Kas
+          </button>
+        </div>
+      </div>
+
       {/* Dashboard 2 Columns */}
       <div
         className={`grid gap-3.5 sm:gap-5 ${

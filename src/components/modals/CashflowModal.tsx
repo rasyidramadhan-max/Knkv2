@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { Info, X } from 'lucide-react';
 import type { CashflowType } from '../../types/erp';
+import { isDividendCategory } from '../../utils/erpLogic';
 
 interface CashflowModalProps {
   isOpen: boolean;
@@ -12,6 +13,11 @@ interface CashflowModalProps {
     note: string;
   }) => void;
 }
+
+const PRESET_CATEGORIES: Record<CashflowType, string[]> = {
+  masuk: ['Dividen', 'Setoran Modal', 'Penjualan Lainnya', 'Pemasukan Lainnya'],
+  keluar: ['Dividen', 'Belanja Bahan Baku', 'Listrik & Air', 'Gas & Kemasan', 'Gaji Karyawan', 'Operasional Lainnya'],
+};
 
 export const CashflowModal: React.FC<CashflowModalProps> = ({ isOpen, onClose, onSave }) => {
   const [type, setType] = useState<CashflowType>('keluar');
@@ -29,6 +35,9 @@ export const CashflowModal: React.FC<CashflowModalProps> = ({ isOpen, onClose, o
   }, [isOpen]);
 
   if (!isOpen) return null;
+
+  const isDividend = isDividendCategory(category);
+  const presets = PRESET_CATEGORIES[type];
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -90,11 +99,48 @@ export const CashflowModal: React.FC<CashflowModalProps> = ({ isOpen, onClose, o
                 required
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                placeholder="Listrik / Gas / Modal"
+                placeholder="Dividen / Listrik / Modal"
                 className="w-full px-3 py-2 rounded-xl border border-stone-200 text-xs"
               />
             </div>
           </div>
+
+          <div>
+            <p className="text-[11px] font-semibold text-stone-500 mb-1.5">
+              Pilih Cepat Kategori ({type === 'masuk' ? 'Uang Masuk' : 'Uang Keluar'}):
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {presets.map((preset) => {
+                const active = category.trim().toLowerCase() === preset.toLowerCase();
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setCategory(preset)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                      active
+                        ? 'bg-bakery-600 text-white border-bakery-600'
+                        : preset === 'Dividen'
+                        ? 'bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100'
+                        : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {isDividend && (
+            <div className="flex items-start gap-2 rounded-xl bg-indigo-50 border border-indigo-200 px-3 py-2 text-[11px] text-indigo-900">
+              <Info className="w-4 h-4 shrink-0 mt-0.5 text-indigo-600" />
+              <span>
+                Transaksi <strong>Dividen</strong> dicatat ke Arus Kas &amp; Saldo Kas, tetapi{' '}
+                <strong>tidak mengurangi Laporan Laba Rugi</strong>.
+              </span>
+            </div>
+          )}
 
           <div>
             <label htmlFor="cf-amount" className="block text-xs font-semibold text-stone-600 mb-1">
@@ -121,7 +167,7 @@ export const CashflowModal: React.FC<CashflowModalProps> = ({ isOpen, onClose, o
               required
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="Rincian transaksi..."
+              placeholder={isDividend ? 'Pembagian / setoran dividen...' : 'Rincian transaksi...'}
               className="w-full px-3.5 py-2 rounded-xl border border-stone-200 text-xs"
             />
           </div>

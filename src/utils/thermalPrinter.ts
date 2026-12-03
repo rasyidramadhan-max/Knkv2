@@ -1,3 +1,4 @@
+import QRCode from 'qrcode';
 import type { BrandConfig, ReceiptData, ReceiptTemplateConfig } from '../types/erp';
 import { formatDate, formatRupiah } from './format';
 
@@ -53,7 +54,138 @@ export function getDefaultReceiptTemplate(brand: BrandConfig): ReceiptTemplateCo
     footerTitle: 'Terima kasih telah berbelanja!',
     footerSubtitle: '',
     bluetoothPrintMode: 'graphic',
+    showQris: false,
+    qrisMode: 'image',
+    qrisImageUrl: '',
+    qrisPayload: '',
+    qrisDynamicAmount: true,
+    qrisLabel: 'Scan QRIS untuk Pembayaran',
   };
+}
+
+export function computeCrc16Ccitt(input: string): string {
+  let crc = 0xffff;
+  for (let i = 0; i < input.length; i += 1) {
+    crc ^= input.charCodeAt(i) << 8;
+    for (let j = 0; j < 8; j += 1) {
+      if ((crc & 0x8000) !== 0) {
+        crc = ((crc << 1) ^ 0x1021) & 0xffff;
+      } else {
+        crc = (crc << 1) & 0xffff;
+      }
+    }
+  }
+  return crc.toString(16).toUpperCase().padStart(4, '0');
+}
+
+/**
+ * Converts a static EMVCo QRIS string (`000201...`) into dynamic QRIS with tag `54` amount
+ * and recomputed CRC16-CCITT checksum. Leaves non-EMVCo strings (e.g. URLs) untouched.
+ */
+export function buildDynamicQrisPayload(rawQris: string, amount: number): string {
+  const clean = (rawQris || '').trim();
+  const safeAmount = Math.round(Number(amount) || 0);
+  if (!clean || !clean.startsWith('000201') || safeAmount <= 0) {
+    return clean;
+  }
+
+  // Strip trailing CRC (6304XXXX) if present
+  const body = clean.replace(/6304[0-9A-Fa-f]{4}$/, '');
+  const tags: Array<{ tag: string; value: string }> = [];
+  let cursor = 0;
+
+  while (cursor + 4 <= body.length) {
+    const tag = body.slice(cursor, cursor + 2);
+    const len = Number.parseInt(body.slice(cursor + 2, cursor + 4), 10);
+    if (!Number.isFinite(len) || len < 0 || cursor + 4 + len > body.length) {
+      return clean; // malformed TLV -> return unmodified
+    }
+    const value = body.slice(cursor + 4, cursor + 4 + len);
+    tags.push({ tag, value });
+    cursor += 4 + len;
+  }
+
+  if (cursor !== body.length || tags.length === 0) {
+    return clean;
+  }
+
+  const amountStr = String(safeAmount);
+  const nextTags: Array<{ tag: string; value: string }> = [];
+  let insertedAmount = false;
+
+  for (const item of tags) {
+    if (item.tag === '01') {
+      nextTags.push({ tag: '01', value: '12' }); // Dynamic QRIS
+      continue;
+    }
+    if (item.tag === '54') {
+      nextTags.push({ tag: '54', value: amountStr });
+      insertedAmount = true;
+      continue;
+    }
+    if (!insertedAmount && Number.parseInt(item.tag, 10) > 54) {
+      nextTags.push({ tag: '54', value: amountStr });
+      insertedAmount = true;
+    }
+    if (item.tag !== '63') {
+      nextTags.push(item);
+    }
+  }
+
+  if (!insertedAmount) {
+    nextTags.push({ tag: '54', value: amountStr });
+  }
+
+  const rebuilt =
+    nextTags
+      .map((t) => `${t.tag}${String(t.value.length).padStart(2, '0')}${t.value}`)
+      .join('') + '6304';
+
+  return rebuilt + computeCrc16Ccitt(rebuilt);
+}
+
+export function getReceiptQrisAmount(receipt: ReceiptData): number {
+  if (receipt.paidAmount !== undefined) {
+    return Math.max(0, Number(receipt.total) - Number(receipt.paidAmount));
+  }
+  return Math.max(0, Number(receipt.total) || 0);
+}
+
+export async function generateQrDataUrl(payload: string, width = 240): Promise<string | null> {
+  const clean = (payload || '').trim();
+  if (!clean) return null;
+  try {
+    return await QRCode.toDataURL(clean, {
+      width,
+      margin: 1,
+      errorCorrectionLevel: 'M',
+      color: {
+        dark: '#000000',
+        light: '#ffffff',
+      },
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveReceiptQrisImageSrc(
+  receipt: ReceiptData,
+  template?: ReceiptTemplateConfig
+): Promise<string | null> {
+  if (!template?.showQris) return null;
+  const mode = template.qrisMode || (template.qrisImageUrl ? 'image' : 'code');
+  if (mode === 'code') {
+    const raw = (template.qrisPayload || '').trim();
+    if (!raw) return null;
+    const amount = getReceiptQrisAmount(receipt);
+    const finalPayload =
+      template.qrisDynamicAmount !== false && amount > 0
+        ? buildDynamicQrisPayload(raw, amount)
+        : raw;
+    return generateQrDataUrl(finalPayload, 260);
+  }
+  return (template.qrisImageUrl || '').trim() || null;
 }
 
 export function formatReceiptDateParts(iso: string): { dateStr: string; timeStr: string } {
@@ -418,7 +550,8 @@ async function buildEscPosGraphicPayload(
   brand: BrandConfig,
   paperWidth: '58mm' | '80mm',
   logoUrl?: string,
-  template?: ReceiptTemplateConfig
+  template?: ReceiptTemplateConfig,
+  qrisImageSrc?: string | null
 ): Promise<Uint8Array> {
   const tpl = template || getDefaultReceiptTemplate(brand);
   const width = paperWidth === '80mm' ? 576 : 384;
@@ -431,6 +564,13 @@ async function buildEscPosGraphicPayload(
   const fontSans = '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif';
   const logoImg = tpl.showLogo && logoUrl ? await loadImageElement(logoUrl) : null;
   const logoSize = Math.round(86 * scale);
+  const resolvedQris = tpl.showQris
+    ? qrisImageSrc ?? (await resolveReceiptQrisImageSrc(receipt, tpl))
+    : null;
+  const qrisImg = resolvedQris ? await loadImageElement(resolvedQris) : null;
+  const qrisSize = Math.round(184 * scale);
+  const qrisAmount = getReceiptQrisAmount(receipt);
+  const qrisLabel = (tpl.qrisLabel || 'Scan QRIS untuk Pembayaran').trim();
 
   // Measure dynamic height accurately before painting
   const measureCanvas = document.createElement('canvas');
@@ -491,6 +631,9 @@ async function buildEscPosGraphicPayload(
   mCtx.font = `400 ${Math.round(16 * scale)}px ${fontSans}`;
   const f1Lines = tpl.footerTitle ? wrapCanvasTextLines(mCtx, tpl.footerTitle, innerW) : [];
   const f2Lines = tpl.footerSubtitle ? wrapCanvasTextLines(mCtx, tpl.footerSubtitle, innerW) : [];
+  if (qrisImg) {
+    calcY += Math.round(24 * scale) + Math.round(22 * scale) + qrisSize + (qrisAmount > 0 ? Math.round(24 * scale) : Math.round(10 * scale));
+  }
   if (f1Lines.length > 0 || f2Lines.length > 0) {
     calcY += Math.round(18 * scale) + (f1Lines.length + f2Lines.length) * Math.round(21 * scale);
   }
@@ -646,6 +789,29 @@ async function buildEscPosGraphicPayload(
     }
   }
 
+  if (qrisImg) {
+    y += Math.round(4 * scale);
+    drawDashed(y);
+    y += Math.round(20 * scale);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#000000';
+    ctx.font = `700 ${Math.round(16 * scale)}px ${fontSans}`;
+    ctx.fillText(qrisLabel, width / 2, y);
+    y += Math.round(10 * scale);
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(qrisImg, Math.round((width - qrisSize) / 2), y, qrisSize, qrisSize);
+    ctx.restore();
+    y += qrisSize + Math.round(18 * scale);
+
+    if (qrisAmount > 0) {
+      ctx.font = `600 ${Math.round(15 * scale)}px ${fontSans}`;
+      ctx.fillText(`Nominal: ${formatRupiah(qrisAmount)}`, width / 2, y);
+      y += Math.round(10 * scale);
+    }
+  }
+
   if (f1Lines.length > 0 || f2Lines.length > 0) {
     y += Math.round(16 * scale);
     ctx.textAlign = 'center';
@@ -712,12 +878,63 @@ async function buildEscPosLogoHeaderBytes(logoUrl?: string): Promise<Uint8Array 
   return new Uint8Array(out);
 }
 
+async function buildEscPosQrisFooterBytes(
+  receipt: ReceiptData,
+  template: ReceiptTemplateConfig,
+  qrisImageSrc?: string | null
+): Promise<Uint8Array | null> {
+  if (!template.showQris) return null;
+  const resolved = qrisImageSrc ?? (await resolveReceiptQrisImageSrc(receipt, template));
+  if (!resolved) return null;
+  const img = await loadImageElement(resolved);
+  if (!img) return null;
+
+  const size = 192; // Divisible by 8
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, size, size);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(img, 0, 0, size, size);
+
+  const imgData = ctx.getImageData(0, 0, size, size);
+  const bands = rgbaToEscPosRasterBands(imgData.data, size, size, {
+    bandHeight: 24,
+    threshold: 165,
+    ditherUntilY: 0, // Keep QR modules sharp without dithering
+  });
+
+  const out: number[] = [0x1b, 0x61, 0x01]; // Center align
+  const label = sanitizeAscii(template.qrisLabel || 'Scan QRIS untuk Pembayaran');
+  if (label) {
+    for (let i = 0; i < label.length; i += 1) out.push(label.charCodeAt(i));
+    out.push(0x0a);
+  }
+  for (const b of bands) {
+    for (let i = 0; i < b.length; i += 1) out.push(b[i]);
+  }
+  const qrisAmount = getReceiptQrisAmount(receipt);
+  if (qrisAmount > 0) {
+    const amtLine = sanitizeAscii(`Nominal: ${formatRupiah(qrisAmount)}`);
+    for (let i = 0; i < amtLine.length; i += 1) out.push(amtLine.charCodeAt(i));
+    out.push(0x0a);
+  }
+  out.push(0x0a, 0x0a, 0x0a);
+  out.push(0x1d, 0x56, 0x42, 0x00); // Cut after QRIS footer
+  return new Uint8Array(out);
+}
+
 export async function printViaWebBluetooth(
   receipt: ReceiptData,
   brand: BrandConfig,
   paperWidth: '58mm' | '80mm' = '58mm',
   logoUrl?: string,
-  template?: ReceiptTemplateConfig
+  template?: ReceiptTemplateConfig,
+  qrisImageSrc?: string | null
 ): Promise<{ printerName: string }> {
   const nav = navigator as Navigator & {
     bluetooth?: {
@@ -784,20 +1001,31 @@ export async function printViaWebBluetooth(
 
   let payload: Uint8Array;
   if (mode === 'graphic') {
-    payload = await buildEscPosGraphicPayload(receipt, brand, paperWidth, logoUrl, tpl);
+    payload = await buildEscPosGraphicPayload(receipt, brand, paperWidth, logoUrl, tpl, qrisImageSrc);
   } else {
     const logoHeader = tpl.showLogo ? await buildEscPosLogoHeaderBytes(logoUrl) : null;
     const textBody = buildEscPosReceiptBytes(receipt, brand, paperWidth, tpl, {
       skipInit: Boolean(logoHeader),
     });
+    const qrisFooter = tpl.showQris
+      ? await buildEscPosQrisFooterBytes(receipt, tpl, qrisImageSrc)
+      : null;
+
+    // If QRIS raster footer is appended, trim trailing cut command from textBody so cut only happens once at the end
+    const bodySlice = qrisFooter ? textBody.slice(0, Math.max(0, textBody.length - 4)) : textBody;
+    const totalLen = (logoHeader?.length || 0) + bodySlice.length + (qrisFooter?.length || 0);
+    const merged = new Uint8Array(totalLen);
+    let offset = 0;
     if (logoHeader) {
-      const merged = new Uint8Array(logoHeader.length + textBody.length);
-      merged.set(logoHeader, 0);
-      merged.set(textBody, logoHeader.length);
-      payload = merged;
-    } else {
-      payload = textBody;
+      merged.set(logoHeader, offset);
+      offset += logoHeader.length;
     }
+    merged.set(bodySlice, offset);
+    offset += bodySlice.length;
+    if (qrisFooter) {
+      merged.set(qrisFooter, offset);
+    }
+    payload = merged;
   }
 
   await writeChunkedEscPos(char, payload);
@@ -818,7 +1046,8 @@ export function buildPrintableReceiptHtml(
   brand: BrandConfig,
   format: ReceiptPaperFormat = '80mm',
   logoUrl?: string,
-  template?: ReceiptTemplateConfig
+  template?: ReceiptTemplateConfig,
+  qrisImageSrc?: string | null
 ): string {
   const tpl = template || getDefaultReceiptTemplate(brand);
   const safeName = escapeHtml(tpl.storeName || brand.name || 'BakeFlow Bakery');
@@ -837,6 +1066,9 @@ export function buildPrintableReceiptHtml(
   const safeFooter1 = escapeHtml(tpl.footerTitle || '');
   const safeFooter2 = escapeHtml(tpl.footerSubtitle || '');
   const safeLogo = tpl.showLogo && logoUrl ? escapeHtml(logoUrl) : '';
+  const safeQris = tpl.showQris && qrisImageSrc ? escapeHtml(qrisImageSrc) : '';
+  const safeQrisLabel = escapeHtml(tpl.qrisLabel || 'Scan QRIS untuk Pembayaran');
+  const qrisAmount = getReceiptQrisAmount(receipt);
   const remain =
     receipt.paidAmount !== undefined
       ? Math.max(0, Number(receipt.total) - Number(receipt.paidAmount))
@@ -877,12 +1109,15 @@ export function buildPrintableReceiptHtml(
   .meta p { margin: 2px 0; }
   table { width: 100%; border-collapse: collapse; margin-bottom: 16px; font-variant-numeric: tabular-nums; }
   th { background: #f5f5f4; color: #44403c; font-size: 11px; text-transform: uppercase; padding: 9px 10px; border-bottom: 2px solid #d6d3d1; text-align: left; }
+  .bottom-grid { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; }
+  .qris-box { border: 1px solid #e7e5e4; border-radius: 10px; padding: 10px 14px; text-align: center; background: #ffffff; }
+  .qris-box img { width: 132px; height: 132px; object-fit: contain; display: block; margin: 6px auto; }
   .summary { width: 280px; margin-left: auto; font-variant-numeric: tabular-nums; }
   .summary-row { display: flex; justify-content: space-between; padding: 4px 0; }
   .summary-total { border-top: 2px solid #1c1917; margin-top: 6px; padding-top: 8px; font-size: 14px; font-weight: 800; }
   .note { margin-top: 14px; padding: 10px 12px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; font-size: 11px; }
   .footer { margin-top: 18px; text-align: center; color: #57534e; font-size: 11px; }
-  .signs { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; margin-top: 32px; text-align: center; }
+  .signs { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; margin-top: 28px; text-align: center; }
   .sign-box { padding-top: 48px; border-bottom: 1px solid #78716c; width: 180px; margin: 0 auto 6px; }
 </style>
 </head>
@@ -925,15 +1160,26 @@ export function buildPrintableReceiptHtml(
     </thead>
     <tbody>${itemRows}</tbody>
   </table>
-  <div class="summary">
-    ${receipt.discount > 0 ? `<div class="summary-row"><span>Subtotal</span><span>${escapeHtml(formatRupiah(receipt.subtotal))}</span></div>` : ''}
-    ${receipt.discount > 0 ? `<div class="summary-row"><span>Diskon</span><span>-${escapeHtml(formatRupiah(receipt.discount))}</span></div>` : ''}
-    <div class="summary-row summary-total"><span>Total</span><span>${escapeHtml(formatRupiah(receipt.total))}</span></div>
-    ${receipt.paidAmount !== undefined ? `
-      <div class="summary-row"><span>Bayar (${safePayment})</span><span>${escapeHtml(formatRupiah(receipt.paidAmount))}</span></div>
-      <div class="summary-row" style="font-weight:700;color:${remain > 0 ? '#be123c' : '#047857'};"><span>${remain > 0 ? 'Sisa Tagihan' : 'Status'}</span><span>${remain > 0 ? escapeHtml(formatRupiah(remain)) : 'LUNAS'}</span></div>` : `
-      <div class="summary-row"><span>Bayar (${safePayment})</span><span>${escapeHtml(formatRupiah(receipt.cashReceived && receipt.cashReceived > 0 ? receipt.cashReceived : receipt.total))}</span></div>
-      <div class="summary-row"><span>Kembali</span><span>${escapeHtml(formatRupiah(receipt.change || 0))}</span></div>`}
+  <div class="bottom-grid">
+    ${
+      safeQris
+        ? `<div class="qris-box">
+             <div style="font-weight:700;font-size:11px;">${safeQrisLabel}</div>
+             <img src="${safeQris}" referrerpolicy="no-referrer" alt="QRIS Pembayaran" />
+             ${qrisAmount > 0 ? `<div style="font-size:11px;font-weight:700;">Nominal: ${escapeHtml(formatRupiah(qrisAmount))}</div>` : ''}
+           </div>`
+        : '<div></div>'
+    }
+    <div class="summary">
+      ${receipt.discount > 0 ? `<div class="summary-row"><span>Subtotal</span><span>${escapeHtml(formatRupiah(receipt.subtotal))}</span></div>` : ''}
+      ${receipt.discount > 0 ? `<div class="summary-row"><span>Diskon</span><span>-${escapeHtml(formatRupiah(receipt.discount))}</span></div>` : ''}
+      <div class="summary-row summary-total"><span>Total</span><span>${escapeHtml(formatRupiah(receipt.total))}</span></div>
+      ${receipt.paidAmount !== undefined ? `
+        <div class="summary-row"><span>Bayar (${safePayment})</span><span>${escapeHtml(formatRupiah(receipt.paidAmount))}</span></div>
+        <div class="summary-row" style="font-weight:700;color:${remain > 0 ? '#be123c' : '#047857'};"><span>${remain > 0 ? 'Sisa Tagihan' : 'Status'}</span><span>${remain > 0 ? escapeHtml(formatRupiah(remain)) : 'LUNAS'}</span></div>` : `
+        <div class="summary-row"><span>Bayar (${safePayment})</span><span>${escapeHtml(formatRupiah(receipt.cashReceived && receipt.cashReceived > 0 ? receipt.cashReceived : receipt.total))}</span></div>
+        <div class="summary-row"><span>Kembali</span><span>${escapeHtml(formatRupiah(receipt.change || 0))}</span></div>`}
+    </div>
   </div>
   ${safeNote ? `<div class="note"><strong>Catatan:</strong> ${safeNote}</div>` : ''}
   <div class="signs">
@@ -974,6 +1220,9 @@ export function buildPrintableReceiptHtml(
   .item { margin: 5px 0; }
   .item-name { font-weight: 700; color: #111827; }
   img.logo { width: 52px; height: 52px; border-radius: 9999px; object-fit: cover; margin: 0 auto 6px; display: block; }
+  img.qris { width: ${format === '58mm' ? '128px' : '148px'}; height: ${format === '58mm' ? '128px' : '148px'}; object-fit: contain; margin: 6px auto; display: block; image-rendering: pixelated; }
+  .qris-label { font-weight: 700; font-size: ${format === '58mm' ? '10px' : '11px'}; }
+  .qris-amount { font-weight: 600; font-size: ${format === '58mm' ? '10px' : '11px'}; }
   .store-name { font-size: ${format === '58mm' ? '14px' : '16px'}; font-weight: 600; color: #111827; }
   .store-sub { font-size: ${format === '58mm' ? '10px' : '11px'}; color: #374151; }
   .footer { text-align: center; margin-top: 12px; font-size: ${format === '58mm' ? '10px' : '11px'}; color: #111827; }
@@ -1002,6 +1251,16 @@ export function buildPrintableReceiptHtml(
     <div class="row"><span>Bayar (${safePayment})</span><span>${escapeHtml(formatRupiah(receipt.cashReceived && receipt.cashReceived > 0 ? receipt.cashReceived : receipt.total))}</span></div>
     <div class="row"><span>Kembali</span><span>${escapeHtml(formatRupiah(receipt.change || 0))}</span></div>`}
   ${safeNote ? `<div class="hr"></div><div style="font-size:10px;color:#374151;">Catatan: ${safeNote}</div>` : ''}
+  ${
+    safeQris
+      ? `<div class="hr"></div>
+         <div class="center">
+           <div class="qris-label">${safeQrisLabel}</div>
+           <img class="qris" referrerpolicy="no-referrer" src="${safeQris}" alt="QRIS Pembayaran" />
+           ${qrisAmount > 0 ? `<div class="qris-amount">Nominal: ${escapeHtml(formatRupiah(qrisAmount))}</div>` : ''}
+         </div>`
+      : ''
+  }
   ${safeFooter1 || safeFooter2 ? `<div class="footer">${safeFooter1 ? `<div>${safeFooter1}</div>` : ''}${safeFooter2 ? `<div>${safeFooter2}</div>` : ''}</div>` : ''}
 </body>
 </html>`;
@@ -1036,9 +1295,10 @@ export function printReceiptDirectIframe(
   brand: BrandConfig,
   format: ReceiptPaperFormat,
   logoUrl?: string,
-  template?: ReceiptTemplateConfig
+  template?: ReceiptTemplateConfig,
+  qrisImageSrc?: string | null
 ): void {
-  const html = buildPrintableReceiptHtml(receipt, brand, format, logoUrl, template);
+  const html = buildPrintableReceiptHtml(receipt, brand, format, logoUrl, template, qrisImageSrc);
   try {
     const iframe = document.createElement('iframe');
     iframe.setAttribute('aria-hidden', 'true');
@@ -1104,7 +1364,8 @@ export async function renderReceiptPngBlob(
   brand: BrandConfig,
   format: ReceiptPaperFormat = '80mm',
   logoUrl?: string,
-  template?: ReceiptTemplateConfig
+  template?: ReceiptTemplateConfig,
+  qrisImageSrc?: string | null
 ): Promise<Blob> {
   const tpl = template || getDefaultReceiptTemplate(brand);
   const isWide = format === 'a4';
@@ -1112,6 +1373,14 @@ export async function renderReceiptPngBlob(
   const padding = isWide ? 42 : 34;
 
   const logoImg = tpl.showLogo && logoUrl ? await loadImageElement(logoUrl) : null;
+  const resolvedQris = tpl.showQris
+    ? qrisImageSrc ?? (await resolveReceiptQrisImageSrc(receipt, tpl))
+    : null;
+  const qrisImg = resolvedQris ? await loadImageElement(resolvedQris) : null;
+  const qrisSize = isWide ? 170 : 156;
+  const qrisAmount = getReceiptQrisAmount(receipt);
+  const qrisSpace = qrisImg ? qrisSize + (qrisAmount > 0 ? 74 : 52) : 0;
+
   const logoSpace = logoImg ? 82 : 0;
   const extraHeader = (tpl.address || brand.address ? 22 : 0) + (tpl.phoneOrCode ? 22 : 0);
   const footerSpace =
@@ -1130,6 +1399,7 @@ export async function renderReceiptPngBlob(
       receipt.items.length * 46 +
       discountSpace +
       noteSpace +
+      qrisSpace +
       footerSpace
   );
 
@@ -1317,6 +1587,30 @@ export async function renderReceiptPngBlob(
     ctx.font = `400 11.5px ${fontSans}`;
     ctx.fillText(`Catatan: ${receipt.note}`, leftX, y);
     y += 20;
+  }
+
+  if (qrisImg) {
+    y += 8;
+    drawDashed(y);
+    y += 20;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#111827';
+    ctx.font = `700 12.5px ${fontSans}`;
+    ctx.fillText(tpl.qrisLabel || 'Scan QRIS untuk Pembayaran', width / 2, y);
+    y += 10;
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(qrisImg, Math.round((width - qrisSize) / 2), y, qrisSize, qrisSize);
+    ctx.restore();
+    y += qrisSize + 18;
+
+    if (qrisAmount > 0) {
+      ctx.font = `600 12px ${fontSans}`;
+      ctx.fillStyle = '#111827';
+      ctx.fillText(`Nominal: ${formatRupiah(qrisAmount)}`, width / 2, y);
+      y += 10;
+    }
   }
 
   if (tpl.footerTitle || tpl.footerSubtitle) {

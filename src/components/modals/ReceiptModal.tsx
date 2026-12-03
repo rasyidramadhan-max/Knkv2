@@ -4,8 +4,11 @@ import {
   CheckCircle2,
   Download,
   Printer,
+  QrCode,
   RotateCcw,
   SlidersHorizontal,
+  Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import type { BrandConfig, ReceiptData, ReceiptTemplateConfig } from '../../types/erp';
@@ -16,10 +19,12 @@ import {
   formatUnitNumber,
   getConnectedPrinterName,
   getDefaultReceiptTemplate,
+  getReceiptQrisAmount,
   isWebBluetoothSupported,
   printReceiptDirectIframe,
   printViaWebBluetooth,
   renderReceiptPngBlob,
+  resolveReceiptQrisImageSrc,
   type ReceiptPaperFormat,
 } from '../../utils/thermalPrinter';
 
@@ -64,6 +69,37 @@ function loadSavedTemplate(brand: BrandConfig): {
     // ignore storage errors
   }
   return { config: defaults, isCustomized: false };
+}
+
+function compressQrisFileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 420;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas tidak tersedia untuk memproses gambar QRIS.'));
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.onerror = () => reject(new Error('File gambar QRIS tidak valid.'));
+      img.src = String(reader.result || '');
+    };
+    reader.onerror = () => reject(new Error('Gagal membaca file QRIS.'));
+    reader.readAsDataURL(file);
+  });
 }
 
 const SawtoothEdge: React.FC<{ direction: 'top' | 'bottom' }> = ({ direction }) => {
@@ -111,6 +147,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     config: ReceiptTemplateConfig;
     isCustomized: boolean;
   }>(() => loadSavedTemplate(brand));
+  const [resolvedQrisSrc, setResolvedQrisSrc] = useState<string | null>(null);
   const [isPrintingBt, setIsPrintingBt] = useState(false);
   const [isExportingPng, setIsExportingPng] = useState(false);
   const [connectedPrinter, setConnectedPrinter] = useState<string | null>(() =>
@@ -132,9 +169,24 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     }
   }, [brand, templateState.isCustomized]);
 
+  const template = templateState.config;
+
+  useEffect(() => {
+    let active = true;
+    if (!receipt || !template.showQris) {
+      setResolvedQrisSrc(null);
+      return;
+    }
+    void resolveReceiptQrisImageSrc(receipt, template).then((src) => {
+      if (active) setResolvedQrisSrc(src);
+    });
+    return () => {
+      active = false;
+    };
+  }, [receipt, template]);
+
   if (!receipt) return null;
 
-  const template = templateState.config;
   const fallbackLogo = getBrandFallbackLogo();
   const logoSrc = brand.logo || fallbackLogo;
   const btSupported = isWebBluetoothSupported();
@@ -142,7 +194,12 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     receipt.paidAmount !== undefined
       ? Math.max(0, Number(receipt.total) - Number(receipt.paidAmount))
       : 0;
+  const qrisAmount = getReceiptQrisAmount(receipt);
   const { dateStr, timeStr } = formatReceiptDateParts(receipt.date);
+  const qrisMode = template.qrisMode || (template.qrisImageUrl ? 'image' : 'code');
+  const hasQrisConfigured = Boolean(
+    qrisMode === 'code' ? template.qrisPayload?.trim() : template.qrisImageUrl?.trim()
+  );
 
   const updateTemplate = (patch: Partial<ReceiptTemplateConfig>) => {
     setTemplateState((prev) => {
@@ -167,6 +224,32 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     onNotify('Tampilan faktur dikembalikan ke pengaturan toko.', 'info');
   };
 
+  const handleToggleQris = () => {
+    const nextShow = !template.showQris;
+    updateTemplate({ showQris: nextShow });
+    if (nextShow && !hasQrisConfigured) {
+      setShowCustomize(true);
+    }
+  };
+
+  const handleUploadQrisFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await compressQrisFileToDataUrl(file);
+      updateTemplate({
+        showQris: true,
+        qrisMode: 'image',
+        qrisImageUrl: dataUrl,
+      });
+      onNotify('Gambar QRIS pembayaran berhasil disimpan!', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal memuat gambar QRIS.';
+      onNotify(msg, 'error');
+    }
+  };
+
   const handleChangeFormat = (next: ReceiptPaperFormat) => {
     setFormat(next);
     try {
@@ -177,14 +260,21 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   };
 
   const handleDirectPrint = () => {
-    printReceiptDirectIframe(receipt, brand, format, logoSrc, template);
+    printReceiptDirectIframe(receipt, brand, format, logoSrc, template, resolvedQrisSrc);
   };
 
   const handleBluetoothPrint = async () => {
     const paperWidth = format === '58mm' ? '58mm' : '80mm';
     setIsPrintingBt(true);
     try {
-      const res = await printViaWebBluetooth(receipt, brand, paperWidth, logoSrc, template);
+      const res = await printViaWebBluetooth(
+        receipt,
+        brand,
+        paperWidth,
+        logoSrc,
+        template,
+        resolvedQrisSrc
+      );
       setConnectedPrinter(res.printerName);
       onNotify(`Faktur terkirim langsung ke ${res.printerName}!`, 'success');
     } catch (err) {
@@ -201,7 +291,14 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const handleDownloadPng = async () => {
     setIsExportingPng(true);
     try {
-      const blob = await renderReceiptPngBlob(receipt, brand, format, logoSrc, template);
+      const blob = await renderReceiptPngBlob(
+        receipt,
+        brand,
+        format,
+        logoSrc,
+        template,
+        resolvedQrisSrc
+      );
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -237,7 +334,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
           <div className="min-w-0">
             <h3 className="font-bold text-stone-900 text-sm">Cetak Faktur Langsung</h3>
             <p className="text-[11px] text-stone-500 truncate">
-              Browser/PDF, PNG, atau Bluetooth — bisa dikustomisasi
+              Browser/PDF, PNG, atau Bluetooth — bisa dikustomisasi &amp; QRIS
             </p>
           </div>
           <button
@@ -250,12 +347,12 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
           </button>
         </div>
 
-        {/* Format Switcher + Kustomisasi Toggle */}
-        <div className="no-print flex items-center gap-2 shrink-0">
+        {/* Format Switcher + QRIS & Kustomisasi Toggles */}
+        <div className="no-print flex items-center gap-1.5 shrink-0 flex-wrap sm:flex-nowrap">
           <div
             role="group"
             aria-label="Pilih ukuran kertas faktur"
-            className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-stone-100 flex-1"
+            className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-stone-100 flex-1 min-w-[200px]"
           >
             {[
               { id: '58mm' as const, label: 'Struk 58mm' },
@@ -277,6 +374,20 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            onClick={handleToggleQris}
+            aria-pressed={Boolean(template.showQris)}
+            className={`px-2.5 py-2 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 border transition shrink-0 ${
+              template.showQris
+                ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                : 'bg-stone-50 hover:bg-stone-100 text-stone-700 border-stone-200'
+            }`}
+          >
+            <QrCode className="w-3.5 h-3.5" />
+            <span>QRIS</span>
+          </button>
 
           <button
             type="button"
@@ -413,7 +524,130 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                     <span>Kertas Bergigi</span>
                   </label>
                 )}
+
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(template.showQris)}
+                    onChange={(e) => updateTemplate({ showQris: e.target.checked })}
+                    className="rounded border-stone-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span>Cetak QRIS Pembayaran</span>
+                </label>
               </div>
+
+              {/* Pengaturan QRIS Pembayaran */}
+              {template.showQris && (
+                <div className="bg-white border border-emerald-200 rounded-xl p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-emerald-900 inline-flex items-center gap-1">
+                      <QrCode className="w-3.5 h-3.5" />
+                      <span>Pengaturan QRIS Pembayaran</span>
+                    </span>
+                    <div className="inline-flex rounded-lg bg-stone-100 p-0.5 text-[10px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => updateTemplate({ qrisMode: 'image' })}
+                        className={`px-2 py-1 rounded-md transition ${
+                          qrisMode === 'image'
+                            ? 'bg-white text-stone-900 shadow-xs'
+                            : 'text-stone-500'
+                        }`}
+                      >
+                        Upload Gambar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateTemplate({ qrisMode: 'code' })}
+                        className={`px-2 py-1 rounded-md transition ${
+                          qrisMode === 'code'
+                            ? 'bg-white text-stone-900 shadow-xs'
+                            : 'text-stone-500'
+                        }`}
+                      >
+                        Kode QRIS / Link
+                      </button>
+                    </div>
+                  </div>
+
+                  {qrisMode === 'image' ? (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2">
+                        <label className="flex-1 cursor-pointer inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-dashed border-emerald-300 bg-emerald-50/50 hover:bg-emerald-50 text-[11px] font-semibold text-emerald-800 transition">
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>
+                            {template.qrisImageUrl
+                              ? 'Ganti Gambar QRIS'
+                              : 'Pilih Foto / Gambar QRIS'}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={(e) => void handleUploadQrisFile(e)}
+                            className="hidden"
+                          />
+                        </label>
+                        {template.qrisImageUrl && (
+                          <button
+                            type="button"
+                            onClick={() => updateTemplate({ qrisImageUrl: '' })}
+                            aria-label="Hapus gambar QRIS"
+                            className="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        value={
+                          template.qrisImageUrl?.startsWith('data:')
+                            ? ''
+                            : template.qrisImageUrl || ''
+                        }
+                        onChange={(e) => updateTemplate({ qrisImageUrl: e.target.value })}
+                        placeholder="Atau tempel URL gambar QRIS (https://...)"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200 text-[11px] text-stone-900"
+                      />
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <textarea
+                        rows={2}
+                        aria-label="Kode String QRIS atau Link Pembayaran"
+                        value={template.qrisPayload || ''}
+                        onChange={(e) => updateTemplate({ qrisPayload: e.target.value })}
+                        placeholder="Tempel kode QRIS (000201...) atau link pembayaran..."
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200 text-[11px] font-mono text-stone-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                      />
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-stone-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={template.qrisDynamicAmount !== false}
+                          onChange={(e) =>
+                            updateTemplate({ qrisDynamicAmount: e.target.checked })
+                          }
+                          className="rounded border-stone-300 text-emerald-600 focus:ring-emerald-500"
+                        />
+                        <span>Otomatis isi nominal tagihan ke QRIS (QRIS Dinamis)</span>
+                      </label>
+                    </div>
+                  )}
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-medium text-stone-600">
+                      Judul / Keterangan QRIS
+                    </span>
+                    <input
+                      type="text"
+                      value={template.qrisLabel ?? 'Scan QRIS untuk Pembayaran'}
+                      onChange={(e) => updateTemplate({ qrisLabel: e.target.value })}
+                      placeholder="Scan QRIS untuk Pembayaran"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200 text-[11px] text-stone-900"
+                    />
+                  </label>
+                </div>
+              )}
 
               {format !== 'a4' && (
                 <label className="block space-y-1 pt-1 border-t border-stone-200/70">
@@ -429,10 +663,29 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                     }
                     className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200 bg-white text-xs text-stone-900 focus:outline-none focus:ring-2 focus:ring-bakery-500/30 focus:border-bakery-500"
                   >
-                    <option value="graphic">Grafis — Persis Preview + Logo (Direkomendasikan)</option>
+                    <option value="graphic">
+                      Grafis — Persis Preview + Logo (Direkomendasikan)
+                    </option>
                     <option value="text">Teks Cepat — ESC/POS + Logo</option>
                   </select>
                 </label>
+              )}
+            </div>
+          )}
+
+          {template.showQris && !resolvedQrisSrc && (
+            <div className="no-print rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-900 flex items-center justify-between gap-2">
+              <span>
+                QRIS aktif, tetapi belum ada gambar atau kode QRIS yang diisi.
+              </span>
+              {!showCustomize && (
+                <button
+                  type="button"
+                  onClick={() => setShowCustomize(true)}
+                  className="font-bold text-amber-800 underline shrink-0"
+                >
+                  Atur QRIS
+                </button>
               )}
             </div>
           )}
@@ -441,7 +694,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
           <div id="print-area" className="tabular-nums font-sans">
             {format === 'a4' ? (
               <div className="rounded-xl border border-stone-200/90 p-3.5 sm:p-4 bg-stone-50/40 text-stone-800 text-xs space-y-3">
-                <div className="flex items-start justify-between gap-3 border-b-2 border-stone-800 pb-3">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 sm:gap-3 border-b-2 border-stone-800 pb-3">
                   <div className="flex items-center gap-2.5 min-w-0">
                     {template.showLogo && (
                       <img
@@ -455,7 +708,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                       />
                     )}
                     <div className="min-w-0">
-                      <p className="font-extrabold text-sm text-stone-900 truncate">
+                      <p className="font-extrabold text-sm text-stone-900 break-words">
                         {storeTitle}
                       </p>
                       {storeAddress && (
@@ -468,7 +721,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                       )}
                     </div>
                   </div>
-                  <div className="text-right shrink-0">
+                  <div className="sm:text-right sm:shrink-0">
                     <p className="font-extrabold text-xs text-bakery-700 tracking-wide">
                       FAKTUR TRANSAKSI
                     </p>
@@ -535,56 +788,79 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                   </table>
                 </div>
 
-                <div className="ml-auto max-w-[230px] space-y-1 text-[11px]">
-                  {receipt.discount > 0 && (
-                    <>
-                      <div className="flex justify-between">
-                        <span className="text-stone-500">Subtotal</span>
-                        <span>{formatRupiah(receipt.subtotal)}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-stone-500">Diskon</span>
-                        <span>-{formatRupiah(receipt.discount)}</span>
-                      </div>
-                    </>
-                  )}
-                  <div className="flex justify-between font-extrabold text-xs pt-1 border-t border-stone-300">
-                    <span>Total</span>
-                    <span>{formatRupiah(receipt.total)}</span>
-                  </div>
-                  {receipt.paidAmount !== undefined ? (
-                    <>
-                      <div className="flex justify-between">
-                        <span>Bayar ({receipt.payment})</span>
-                        <span>{formatRupiah(receipt.paidAmount)}</span>
-                      </div>
-                      <div
-                        className={`flex justify-between font-bold ${
-                          remain > 0 ? 'text-rose-600' : 'text-emerald-700'
-                        }`}
-                      >
-                        <span>{remain > 0 ? 'Sisa Tagihan' : 'Status'}</span>
-                        <span>{remain > 0 ? formatRupiah(remain) : 'LUNAS'}</span>
-                      </div>
-                    </>
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                  {template.showQris && resolvedQrisSrc ? (
+                    <div className="bg-white border border-stone-200 rounded-xl p-2.5 text-center shrink-0">
+                      <p className="font-bold text-[11px] text-stone-800">
+                        {template.qrisLabel || 'Scan QRIS untuk Pembayaran'}
+                      </p>
+                      <img
+                        src={resolvedQrisSrc}
+                        referrerPolicy="no-referrer"
+                        alt="QRIS Pembayaran"
+                        className="w-28 h-28 object-contain mx-auto my-1.5 [image-rendering:pixelated]"
+                      />
+                      {qrisAmount > 0 && (
+                        <p className="text-[11px] font-bold text-stone-900">
+                          Nominal: {formatRupiah(qrisAmount)}
+                        </p>
+                      )}
+                    </div>
                   ) : (
-                    <>
-                      <div className="flex justify-between">
-                        <span>Bayar ({receipt.payment})</span>
-                        <span>
-                          {formatRupiah(
-                            receipt.cashReceived && receipt.cashReceived > 0
-                              ? receipt.cashReceived
-                              : receipt.total
-                          )}
-                        </span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>Kembali</span>
-                        <span>{formatRupiah(receipt.change || 0)}</span>
-                      </div>
-                    </>
+                    <div />
                   )}
+
+                  <div className="sm:ml-auto w-full sm:max-w-[230px] space-y-1 text-[11px]">
+                    {receipt.discount > 0 && (
+                      <>
+                        <div className="flex justify-between">
+                          <span className="text-stone-500">Subtotal</span>
+                          <span>{formatRupiah(receipt.subtotal)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-stone-500">Diskon</span>
+                          <span>-{formatRupiah(receipt.discount)}</span>
+                        </div>
+                      </>
+                    )}
+                    <div className="flex justify-between font-extrabold text-xs pt-1 border-t border-stone-300">
+                      <span>Total</span>
+                      <span>{formatRupiah(receipt.total)}</span>
+                    </div>
+                    {receipt.paidAmount !== undefined ? (
+                      <>
+                        <div className="flex justify-between">
+                          <span>Bayar ({receipt.payment})</span>
+                          <span>{formatRupiah(receipt.paidAmount)}</span>
+                        </div>
+                        <div
+                          className={`flex justify-between font-bold ${
+                            remain > 0 ? 'text-rose-600' : 'text-emerald-700'
+                          }`}
+                        >
+                          <span>{remain > 0 ? 'Sisa Tagihan' : 'Status'}</span>
+                          <span>{remain > 0 ? formatRupiah(remain) : 'LUNAS'}</span>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex justify-between">
+                          <span>Bayar ({receipt.payment})</span>
+                          <span>
+                            {formatRupiah(
+                              receipt.cashReceived && receipt.cashReceived > 0
+                                ? receipt.cashReceived
+                                : receipt.total
+                            )}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Kembali</span>
+                          <span>{formatRupiah(receipt.change || 0)}</span>
+                        </div>
+                      </>
+                    )}
+                  </div>
                 </div>
 
                 {receipt.note && (
@@ -739,6 +1015,29 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                       <div className="border-t border-dashed border-stone-400 mt-2.5 pt-2 text-[11px] text-stone-600">
                         Catatan: {receipt.note}
                       </div>
+                    )}
+
+                    {/* QRIS Payment Block */}
+                    {template.showQris && resolvedQrisSrc && (
+                      <>
+                        <div className="border-t border-dashed border-stone-400 my-2.5" />
+                        <div className="text-center space-y-1.5 py-1">
+                          <p className="text-[11px] font-bold text-stone-900">
+                            {template.qrisLabel || 'Scan QRIS untuk Pembayaran'}
+                          </p>
+                          <img
+                            src={resolvedQrisSrc}
+                            referrerPolicy="no-referrer"
+                            alt="QRIS Pembayaran"
+                            className="w-36 h-36 object-contain mx-auto [image-rendering:pixelated]"
+                          />
+                          {qrisAmount > 0 && (
+                            <p className="text-[11px] font-semibold text-stone-800">
+                              Nominal: {formatRupiah(qrisAmount)}
+                            </p>
+                          )}
+                        </div>
+                      </>
                     )}
 
                     {(template.footerTitle || template.footerSubtitle) && (

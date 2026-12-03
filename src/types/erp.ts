@@ -197,6 +197,12 @@ export interface ReceiptTemplateConfig {
   footerTitle: string;
   footerSubtitle: string;
   bluetoothPrintMode?: 'graphic' | 'text';
+  showQris?: boolean;
+  qrisMode?: 'image' | 'code';
+  qrisImageUrl?: string;
+  qrisPayload?: string;
+  qrisDynamicAmount?: boolean;
+  qrisLabel?: string;
 }
 
 export interface ToastMessage {

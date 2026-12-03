@@ -14,7 +14,9 @@ import {
   checkoutCart,
   computeAssetMetrics,
   computeDashboardMetrics,
+  computeProfitLossMetrics,
   executeProductionBatch,
+  isDividendCategory,
   parsePOIds,
   rollbackProductionBatch,
 } from './erpLogic';
@@ -364,3 +366,58 @@ test('applyPOStatusChange deducts product stock on Selesai, prevents double dedu
   const partialRevert = applyPOStatusChange(partialFinish.nextState, 'PO-101', 'Dibatalkan');
   assert.equal(partialRevert.nextState.products[0].stock, 4);
 });
+
+test('computeProfitLossMetrics isolates Dividen cashflow so it updates cash without reducing Profit & Loss', () => {
+  assert.equal(isDividendCategory('Dividen'), true);
+  assert.equal(isDividendCategory('dividen pemegang saham'), true);
+  assert.equal(isDividendCategory('Penjualan POS'), false);
+
+  const base = createFixtureState();
+  const withExpenseAndDividend: AppState = {
+    ...base,
+    cashflow: [
+      ...base.cashflow, // +100.000 DP Pre-Order
+      {
+        id: 'CF-EXP',
+        date: '2026-12-02T09:00:00.000Z',
+        type: 'keluar',
+        category: 'Listrik & Air',
+        note: 'Tagihan listrik',
+        amount: 25000,
+      },
+      {
+        id: 'CF-DIV-IN',
+        date: '2026-12-02T10:00:00.000Z',
+        type: 'masuk',
+        category: 'Dividen',
+        note: 'Dividen masuk kas',
+        amount: 50000,
+      },
+      {
+        id: 'CF-DIV-OUT',
+        date: '2026-12-02T11:00:00.000Z',
+        type: 'keluar',
+        category: 'Dividen',
+        note: 'Pembagian dividen owner',
+        amount: 40000,
+      },
+    ],
+  };
+
+  const dash = computeDashboardMetrics(withExpenseAndDividend);
+  // Real cashflow reflects all cash movements: +100k + 50k = 150k in; 25k + 40k = 65k out -> 85k netCash
+  assert.equal(dash.cashIn, 150000);
+  assert.equal(dash.cashOut, 65000);
+  assert.equal(dash.netCash, 85000);
+
+  // Profit & Loss stays strictly operational: 100k - 25k = 75k (unaffected by Dividen)
+  const pl = computeProfitLossMetrics(withExpenseAndDividend.cashflow);
+  assert.equal(pl.operatingIncome, 100000);
+  assert.equal(pl.operatingExpense, 25000);
+  assert.equal(pl.netProfit, 75000);
+  assert.equal(pl.dividendIn, 50000);
+  assert.equal(pl.dividendOut, 40000);
+  assert.equal(pl.totalDividend, 90000);
+  assert.deepEqual(dash.profitLoss, pl);
+});
+

@@ -573,6 +573,59 @@ export function applyPurchaseNota(
   };
 }
 
+export function isDividendCategory(category: string): boolean {
+  return /dividen/i.test((category || '').trim());
+}
+
+export function isNonOperatingCashflowCategory(category: string): boolean {
+  const c = (category || '').trim();
+  return /dividen|prive|setoran\s*modal/i.test(c);
+}
+
+export interface ProfitLossMetrics {
+  operatingIncome: number;
+  operatingExpense: number;
+  netProfit: number;
+  dividendIn: number;
+  dividendOut: number;
+  netDividend: number;
+  totalDividend: number;
+}
+
+export function computeProfitLossMetrics(cashflow: CashflowEntry[]): ProfitLossMetrics {
+  let operatingIncome = 0;
+  let operatingExpense = 0;
+  let dividendIn = 0;
+  let dividendOut = 0;
+
+  for (const c of cashflow) {
+    const amount = Number(c.amount) || 0;
+    if (isDividendCategory(c.category)) {
+      if (c.type === 'masuk') dividendIn += amount;
+      else dividendOut += amount;
+      continue;
+    }
+    if (isNonOperatingCashflowCategory(c.category)) {
+      continue;
+    }
+    if (c.type === 'masuk') {
+      operatingIncome += amount;
+    } else {
+      operatingExpense += amount;
+    }
+  }
+
+  return {
+    operatingIncome,
+    operatingExpense,
+    netProfit: operatingIncome - operatingExpense,
+    dividendIn,
+    dividendOut,
+    netDividend: dividendIn - dividendOut,
+    totalDividend: dividendIn + dividendOut,
+  };
+}
+
 export function computeDashboardMetrics(state: AppState) {
   const cashIn = state.cashflow
     .filter((c) => c.type === 'masuk')
@@ -580,6 +633,7 @@ export function computeDashboardMetrics(state: AppState) {
   const cashOut = state.cashflow
     .filter((c) => c.type === 'keluar')
     .reduce((sum, c) => sum + Number(c.amount), 0);
+  const profitLoss = computeProfitLossMetrics(state.cashflow);
   const unpaidPOs = state.preorders.filter(
     (p) => p.status !== 'Dibatalkan' && Number(p.total) - Number(p.paidAmount) > 0
   );
@@ -599,6 +653,7 @@ export function computeDashboardMetrics(state: AppState) {
     cashIn,
     cashOut,
     netCash: cashIn - cashOut,
+    profitLoss,
     unpaidPOCount: unpaidPOs.length,
     totalReceivable,
     totalAssetValue,

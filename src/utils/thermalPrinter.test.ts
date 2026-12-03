@@ -2,12 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { BrandConfig, ReceiptData, ReceiptTemplateConfig } from '../types/erp';
 import {
+  buildDynamicQrisPayload,
   buildEscPosReceiptBytes,
   buildPrintableReceiptHtml,
+  computeCrc16Ccitt,
   formatEscPosRow,
   formatReceiptDateParts,
   formatUnitNumber,
+  generateQrDataUrl,
   getDefaultReceiptTemplate,
+  getReceiptQrisAmount,
   rgbaToEscPosRasterBands,
 } from './thermalPrinter';
 
@@ -62,6 +66,8 @@ test('formatReceiptDateParts and formatUnitNumber format receipt metadata cleanl
   assert.equal(defaults.address, 'Heliconia V');
   assert.equal(defaults.sawtoothEdge, true);
   assert.equal(defaults.bluetoothPrintMode, 'graphic');
+  assert.equal(defaults.showQris, false);
+  assert.equal(defaults.qrisDynamicAmount, true);
 });
 
 test('formatEscPosRow pads columns to requested width', () => {
@@ -151,3 +157,66 @@ test('buildPrintableReceiptHtml renders customized A4 and thermal receipts with 
   assert.ok(html58.includes('No.0-56'));
   assert.ok(html58.includes('1 x 224.000'));
 });
+
+test('computeCrc16Ccitt and buildDynamicQrisPayload convert static EMVCo QRIS to dynamic nominal with valid CRC', () => {
+  // Standard test vector for CRC16-CCITT (0xFFFF init, 0x1021 poly): "123456789" -> "29B1"
+  assert.equal(computeCrc16Ccitt('123456789'), '29B1');
+
+  const staticQris = '0002010102115802ID5913Kin and Krust6009Tangerang63040000';
+  const dynamicQris = buildDynamicQrisPayload(staticQris, 240000);
+
+  assert.ok(dynamicQris.startsWith('000201010212'));
+  assert.ok(dynamicQris.includes('5406240000'));
+  const bodyWithoutCrc = dynamicQris.slice(0, -4);
+  const crcPart = dynamicQris.slice(-4);
+  assert.equal(crcPart, computeCrc16Ccitt(bodyWithoutCrc));
+
+  // Non-EMVCo URLs stay unmodified
+  const paymentUrl = 'https://pay.kinandkrust.id/inv/001';
+  assert.equal(buildDynamicQrisPayload(paymentUrl, 240000), paymentUrl);
+});
+
+test('getReceiptQrisAmount, generateQrDataUrl, and buildPrintableReceiptHtml handle QRIS across A4 and 58mm', async () => {
+  assert.equal(getReceiptQrisAmount(RECEIPT_FIXTURE), 229000);
+  const poReceipt: ReceiptData = {
+    ...RECEIPT_FIXTURE,
+    total: 340000,
+    paidAmount: 100000,
+  };
+  assert.equal(getReceiptQrisAmount(poReceipt), 240000);
+
+  const qrDataUrl = await generateQrDataUrl('https://pay.kinandkrust.id/inv/001', 160);
+  assert.ok(qrDataUrl && qrDataUrl.startsWith('data:image/png;base64,'));
+
+  const qrisTpl: ReceiptTemplateConfig = {
+    ...CUSTOM_TEMPLATE,
+    showQris: true,
+    qrisLabel: 'Scan QRIS Kasir <Kin>',
+  };
+
+  const htmlA4 = buildPrintableReceiptHtml(
+    poReceipt,
+    BRAND_FIXTURE,
+    'a4',
+    BRAND_FIXTURE.logo,
+    qrisTpl,
+    qrDataUrl
+  );
+  assert.ok(htmlA4.includes('alt="QRIS Pembayaran"'));
+  assert.ok(htmlA4.includes('Scan QRIS Kasir &lt;Kin&gt;'));
+  assert.ok(htmlA4.includes('Nominal: Rp 240.000'));
+  assert.ok(htmlA4.includes('referrerpolicy="no-referrer"'));
+
+  const html58 = buildPrintableReceiptHtml(
+    poReceipt,
+    BRAND_FIXTURE,
+    '58mm',
+    BRAND_FIXTURE.logo,
+    qrisTpl,
+    qrDataUrl
+  );
+  assert.ok(html58.includes('alt="QRIS Pembayaran"'));
+  assert.ok(html58.includes('Scan QRIS Kasir &lt;Kin&gt;'));
+  assert.ok(html58.includes('Nominal: Rp 240.000'));
+});
+
