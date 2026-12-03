@@ -261,9 +261,22 @@ export default function App() {
               };
             });
             setState((prev) => {
+              const incomingBrand =
+                json.data?.brand && json.data.brand.name
+                  ? {
+                      name: json.data.brand.name || prev.brand.name,
+                      subtitle: json.data.brand.subtitle || prev.brand.subtitle,
+                      address: json.data.brand.address || prev.brand.address,
+                      logo: sanitizeImage(
+                        json.data.brand.logo,
+                        prev.brand.logo || SEED_IMAGES.brandLogo
+                      ),
+                    }
+                  : prev.brand;
               const merged: AppState = {
                 ...prev,
                 ...json.data,
+                brand: incomingBrand,
                 products: incomingProducts.length > 0 ? incomingProducts : prev.products,
               };
               localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));

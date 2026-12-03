@@ -44,6 +44,7 @@ export function buildShareSyncUrl(currentHref: string, gasUrl: string): string {
 
 export function isSheetPayloadEmpty(data: Partial<AppState> | undefined): boolean {
   if (!data) return true;
+  if (data.brand && (data.brand.name || data.brand.logo)) return false;
   const keys: Array<keyof Pick<
     AppState,
     | 'products'

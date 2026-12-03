@@ -80,4 +80,15 @@ test('isSheetPayloadEmpty identifies blank sheets vs populated sheets', () => {
     }),
     false
   );
+  assert.equal(
+    isSheetPayloadEmpty({
+      brand: {
+        name: 'Toko Roti Baru',
+        subtitle: 'Fresh Daily',
+        address: 'Jl. Mawar 1',
+        logo: '',
+      },
+    }),
+    false
+  );
 });

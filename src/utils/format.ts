@@ -36,6 +36,8 @@ export function getBrandFallbackLogo(): string {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
+const MAX_SHEET_IMAGE_CHARS = 38000;
+
 export function compressImageFile(
   file: File,
   maxSize: number,
@@ -45,23 +47,38 @@ export function compressImageFile(
   reader.onload = (ev) => {
     const img = new Image();
     img.onload = () => {
-      const canvas = document.createElement('canvas');
-      let w = img.width;
-      let h = img.height;
-      if (w > h && w > maxSize) {
-        h = Math.round((h * maxSize) / w);
-        w = maxSize;
-      } else if (h >= w && h > maxSize) {
-        w = Math.round((w * maxSize) / h);
-        h = maxSize;
+      const render = (targetMax: number, quality: number): string => {
+        const canvas = document.createElement('canvas');
+        let w = img.width;
+        let h = img.height;
+        if (w > h && w > targetMax) {
+          h = Math.round((h * targetMax) / w);
+          w = targetMax;
+        } else if (h >= w && h > targetMax) {
+          w = Math.round((w * targetMax) / h);
+          h = targetMax;
+        }
+        canvas.width = Math.max(1, w);
+        canvas.height = Math.max(1, h);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return '';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL('image/jpeg', quality);
+      };
+
+      let currentMax = maxSize;
+      let result = render(currentMax, 0.78);
+      for (const quality of [0.65, 0.52, 0.4, 0.3]) {
+        if (result.length <= MAX_SHEET_IMAGE_CHARS) break;
+        result = render(currentMax, quality);
       }
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.drawImage(img, 0, 0, w, h);
-        callback(canvas.toDataURL('image/jpeg', 0.78));
+      while (result.length > MAX_SHEET_IMAGE_CHARS && currentMax > 120) {
+        currentMax = Math.round(currentMax * 0.75);
+        result = render(currentMax, 0.45);
       }
+      if (result) callback(result);
     };
     if (typeof ev.target?.result === 'string') {
       img.src = ev.target.result;

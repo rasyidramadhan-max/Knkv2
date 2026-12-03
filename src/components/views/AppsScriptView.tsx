@@ -159,13 +159,21 @@ export const AppsScriptView: React.FC<AppsScriptViewProps> = ({
           </p>
         </div>
 
-        <div className="p-3.5 rounded-xl bg-bakery-50 border border-bakery-200 text-xs text-bakery-900 leading-relaxed">
-          <strong>Otomatisasi 8 Tab Sheet:</strong> Script otomatis membuat tab{' '}
-          <code className="font-mono">Produk</code>, <code className="font-mono">BahanBaku</code>,{' '}
-          <code className="font-mono">NotaPembelian</code>,{' '}
-          <code className="font-mono">Produksi</code>, <code className="font-mono">PreOrder</code>,{' '}
-          <code className="font-mono">TransaksiPOS</code>,{' '}
-          <code className="font-mono">ArusKas</code>, dan <code className="font-mono">Aset</code>.
+        <div className="p-3.5 rounded-xl bg-bakery-50 border border-bakery-200 text-xs text-bakery-900 leading-relaxed space-y-1">
+          <p>
+            <strong>Otomatisasi 9 Tab Sheet:</strong> Script otomatis membuat tab{' '}
+            <code className="font-mono">Profil</code>, <code className="font-mono">Produk</code>,{' '}
+            <code className="font-mono">BahanBaku</code>,{' '}
+            <code className="font-mono">NotaPembelian</code>,{' '}
+            <code className="font-mono">Produksi</code>, <code className="font-mono">PreOrder</code>,{' '}
+            <code className="font-mono">TransaksiPOS</code>,{' '}
+            <code className="font-mono">ArusKas</code>, dan <code className="font-mono">Aset</code>.
+          </p>
+          <p className="text-[11px] text-bakery-800">
+            Jika Anda memperbarui <code className="font-mono">Code.gs</code>, pastikan pilih{' '}
+            <strong>Deploy &rarr; Manage deployments &rarr; Edit &rarr; New version &rarr; Deploy</strong>{' '}
+            agar sinkronisasi profil toko &amp; logo aktif.
+          </p>
         </div>
 
         <div className="pt-3 border-t border-stone-100 flex justify-between items-center gap-2">

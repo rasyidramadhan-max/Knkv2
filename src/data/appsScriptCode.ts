@@ -11,6 +11,7 @@ function getOrCreateSheet(ss, name, headers) {
 
 function initSheets() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
+  getOrCreateSheet(ss, "Profil", ["Nama", "Subtitle", "Alamat", "Logo"]);
   getOrCreateSheet(ss, "Produk", ["ID", "FotoURL", "Nama", "Kategori", "HPP", "HargaJual", "Stok", "BOM"]);
   getOrCreateSheet(ss, "BahanBaku", ["ID", "Nama", "Satuan", "Stok", "StokMin", "HargaSatuan"]);
   getOrCreateSheet(ss, "NotaPembelian", ["NoNota", "Tanggal", "Supplier", "Ongkir", "TotalNota", "DetailItem"]);
@@ -20,6 +21,11 @@ function initSheets() {
   getOrCreateSheet(ss, "ArusKas", ["ID", "Tanggal", "Jenis", "Kategori", "Keterangan", "Nominal"]);
   getOrCreateSheet(ss, "Aset", ["ID", "Nama", "Kategori", "Qty", "HargaSatuan", "TanggalBeli", "Kondisi", "Lokasi"]);
   return ss;
+}
+
+function safeCell(val) {
+  var s = val == null ? "" : String(val);
+  return s.length > 49000 ? "" : s;
 }
 
 function readTable(sheet, mapper) {
@@ -43,7 +49,11 @@ function jsonResponse(obj) {
 function doGet(e) {
   try {
     var ss = initSheets();
+    var profilRows = readTable(ss.getSheetByName("Profil"), function(r) {
+      return { name: String(r[0] || ""), subtitle: String(r[1] || ""), address: String(r[2] || ""), logo: String(r[3] || "") };
+    });
     var data = {
+      brand: profilRows.length > 0 ? profilRows[0] : null,
       products: readTable(ss.getSheetByName("Produk"), function(r) {
         return { id: String(r[0]), image: r[1], name: r[2], category: r[3], cost: Number(r[4]), price: Number(r[5]), stock: Number(r[6]), bom: JSON.parse(r[7] || "[]") };
       }),
@@ -81,8 +91,13 @@ function doPost(e) {
     var req = JSON.parse(e.postData.contents);
     if (req.action === "syncAll") {
       var p = req.payload;
+      if (p.brand) {
+        overwriteSheet(ss.getSheetByName("Profil"), ["Nama", "Subtitle", "Alamat", "Logo"], [
+          [p.brand.name || "", p.brand.subtitle || "", p.brand.address || "", safeCell(p.brand.logo || "")]
+        ]);
+      }
       overwriteSheet(ss.getSheetByName("Produk"), ["ID", "FotoURL", "Nama", "Kategori", "HPP", "HargaJual", "Stok", "BOM"],
-        (p.products || []).map(function(x) { return [x.id, x.image || "", x.name, x.category, x.cost, x.price, x.stock, JSON.stringify(x.bom || [])]; })
+        (p.products || []).map(function(x) { return [x.id, safeCell(x.image || ""), x.name, x.category, x.cost, x.price, x.stock, JSON.stringify(x.bom || [])]; })
       );
       overwriteSheet(ss.getSheetByName("BahanBaku"), ["ID", "Nama", "Satuan", "Stok", "StokMin", "HargaSatuan"],
         (p.ingredients || []).map(function(x) { return [x.id, x.name, x.unit, x.stock, x.minStock, x.costPerUnit]; })
