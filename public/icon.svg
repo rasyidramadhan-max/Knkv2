@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#d97c36" />
+      <stop offset="100%" stop-color="#a74d23" />
+    </linearGradient>
+    <linearGradient id="crust" x1="150" y1="150" x2="370" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fff8ef" />
+      <stop offset="100%" stop-color="#f4d9ba" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <circle cx="256" cy="256" r="176" stroke="#fdf8f3" stroke-opacity="0.24" stroke-width="6" />
+  <g stroke="#fdf8f3" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <!-- Artisan Croissant Silhouette -->
+    <path d="M138 292c-16-24-12-56 12-78 24-22 64-32 106-32s82 10 106 32c24 22 28 54 12 78-10 14-28 20-44 12-10-5-18-16-30-16s-20 8-44 8-32-8-44-8-20 11-30 16c-16 8-34 2-44-12z" fill="url(#crust)" stroke="#fdf8f3" stroke-width="8" />
+    <path d="M206 190c-12 30-14 68-6 102" stroke="#a74d23" stroke-width="9" />
+    <path d="M306 190c12 30 14 68 6 102" stroke="#a74d23" stroke-width="9" />
+    <path d="M256 182v114" stroke="#a74d23" stroke-width="9" />
+    <!-- Wheat Accent -->
+    <path d="M256 112v42" stroke="#fdf8f3" stroke-width="8" />
+    <path d="M256 136c-14-6-22-16-24-28 14 2 24 12 24 28z" fill="#fdf8f3" stroke="none" />
+    <path d="M256 136c14-6 22-16 24-28-14 2-24 12-24 28z" fill="#fdf8f3" stroke="none" />
+  </g>
+  <text x="256" y="382" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="44" font-weight="800" letter-spacing="3" fill="#fdf8f3">BAKEFLOW</text>
+</svg>

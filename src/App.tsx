@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { OfflineIndicator } from './components/common/OfflineIndicator';
 import { ToastContainer } from './components/common/ToastContainer';
 import { Header } from './components/layout/Header';
 import { MobileBottomNav } from './components/layout/MobileNav';
@@ -1066,6 +1067,8 @@ export default function App() {
         onCancel={() => setConfirmDialog((prev) => ({ ...prev, isOpen: false }))}
         onConfirm={confirmDialog.onConfirm}
       />
+
+      <OfflineIndicator />
     </div>
   );
 }

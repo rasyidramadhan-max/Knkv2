@@ -2,6 +2,7 @@ import React from 'react';
 import { Monitor, Plus, RefreshCw, Smartphone } from 'lucide-react';
 import type { BrandConfig, TabId, ViewMode } from '../../types/erp';
 import { getBrandFallbackLogo } from '../../utils/format';
+import { PWAInstallButton } from '../common/PWAInstallButton';
 
 export const PAGE_META: Record<TabId, { title: string; subtitle: string }> = {
   dashboard: {
@@ -155,6 +156,8 @@ export const Header: React.FC<HeaderProps> = ({
             <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
           </button>
         )}
+
+        <PWAInstallButton />
 
         <button
           type="button"
