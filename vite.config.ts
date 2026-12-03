@@ -22,12 +22,12 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: './',
-          name: 'BakeFlow Artisan Bakery — ERP, Pre-Order & POS',
-          short_name: 'BakeFlow',
+          name: 'Kin & Krust App',
+          short_name: 'Kin & Krust',
           description:
-            'Aplikasi ERP Bakery, Kasir (POS), Pre-Order (PO), Produksi & Resep (BOM), Nota Bahan Baku, Arus Kas & Cetak Faktur QRIS.',
-          theme_color: '#c96429',
-          background_color: '#fdf8f3',
+            'Kin & Krust App — ERP Bakery, Kasir (POS), Pre-Order (PO), Produksi & Resep (BOM), Nota Bahan Baku, Arus Kas & Cetak Faktur QRIS.',
+          theme_color: '#3b1508',
+          background_color: '#f7f3ea',
           display: 'standalone',
           orientation: 'portrait-primary',
           start_url: './',

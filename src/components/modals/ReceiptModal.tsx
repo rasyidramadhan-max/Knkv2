@@ -61,10 +61,15 @@ function loadSavedTemplate(brand: BrandConfig): {
       const hasCustomQris = Boolean(
         parsed.qrisPayload?.trim() || parsed.qrisImageUrl?.trim()
       );
+      const migratedStoreName =
+        !parsed.storeName || parsed.storeName === 'BakeFlow Artisan Bakery'
+          ? defaults.storeName
+          : parsed.storeName;
       return {
         config: {
           ...defaults,
           ...parsed,
+          storeName: migratedStoreName,
           ...(hasCustomQris
             ? {}
             : {

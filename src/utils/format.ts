@@ -32,7 +32,7 @@ export function getProductFallbackImage(name?: string, category?: string): strin
 }
 
 export function getBrandFallbackLogo(): string {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120"><rect width="120" height="120" rx="24" fill="#c96429"/><text x="60" y="72" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="42" font-weight="800" fill="#ffffff">BF</text></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120"><rect width="120" height="120" rx="24" fill="#f7f3ea"/><text x="60" y="72" text-anchor="middle" font-family="Georgia, serif" font-size="40" font-weight="800" fill="#3b1508">K&amp;K</text></svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 

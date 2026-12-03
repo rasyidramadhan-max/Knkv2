@@ -36,7 +36,7 @@ export const PWAInstallButton: React.FC = () => {
         type="button"
         onClick={() => void handleClick()}
         aria-label="Install Aplikasi ke HP"
-        title="Install aplikasi BakeFlow ke layar utama HP"
+        title="Install Kin & Krust App ke layar utama HP"
         className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-800 text-xs font-semibold transition whitespace-nowrap shrink-0"
       >
         <Download className="w-3.5 h-3.5 text-bakery-600" />
@@ -98,7 +98,7 @@ export const PWAInstallButton: React.FC = () => {
                     Gulir lalu pilih <strong>Tambahkan ke Layar Utama (Add to Home Screen)</strong>.
                   </li>
                   <li>
-                    Ketuk <strong>Tambah (Add)</strong> di pojok kanan atas — ikon <strong>BakeFlow</strong> langsung muncul di layar utama iPhone Anda.
+                    Ketuk <strong>Tambah (Add)</strong> di pojok kanan atas — ikon <strong>Kin &amp; Krust App</strong> langsung muncul di layar utama iPhone Anda.
                   </li>
                 </ol>
               ) : (

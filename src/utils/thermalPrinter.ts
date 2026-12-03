@@ -47,7 +47,7 @@ export const DEFAULT_STORE_QRIS_PAYLOAD =
 
 export function getDefaultReceiptTemplate(brand: BrandConfig): ReceiptTemplateConfig {
   return {
-    storeName: brand.name || 'BakeFlow Artisan Bakery',
+    storeName: brand.name || 'Kin & Krust App',
     address: brand.address || '',
     phoneOrCode: '',
     cashierName: 'Kasir',

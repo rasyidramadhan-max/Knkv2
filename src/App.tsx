@@ -88,11 +88,20 @@ function loadInitialState(): AppState {
         image: sanitizeImage(p.image, fallback),
       };
     });
+    const rawBrandName = parsed.brand?.name;
+    const rawBrandLogo = parsed.brand?.logo;
+    const isOldDefaultLogo =
+      !rawBrandLogo ||
+      rawBrandLogo.includes('bakery_brand_logo_') ||
+      rawBrandLogo.includes('placehold.co');
     const brand: BrandConfig = {
-      name: parsed.brand?.name || def.brand.name,
+      name:
+        !rawBrandName || rawBrandName === 'BakeFlow Artisan Bakery'
+          ? def.brand.name
+          : rawBrandName,
       subtitle: parsed.brand?.subtitle || def.brand.subtitle,
       address: parsed.brand?.address || def.brand.address,
-      logo: sanitizeImage(parsed.brand?.logo, SEED_IMAGES.brandLogo),
+      logo: isOldDefaultLogo ? SEED_IMAGES.brandLogo : sanitizeImage(rawBrandLogo, SEED_IMAGES.brandLogo),
     };
     return {
       brand,

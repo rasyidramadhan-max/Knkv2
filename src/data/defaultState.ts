@@ -11,7 +11,7 @@ export function getDefaultState(): AppState {
 
   return {
     brand: {
-      name: 'BakeFlow Artisan Bakery',
+      name: 'Kin & Krust App',
       subtitle: 'ERP Bakery, PO & POS',
       address: 'Jl. Roti Hangat No. 12, Tangerang Selatan',
       logo: SEED_IMAGES.brandLogo,
