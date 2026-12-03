@@ -36,10 +36,9 @@ npm run build
 
 Repositori ini sudah dilengkapi workflow otomatis di `.github/workflows/deploy.yml` dan konfigurasi `base: './'` pada `vite.config.ts`.
 
-1. Push seluruh kode ke branch `main` di repositori GitHub Anda.
-2. Buka **Settings → Pages** pada repositori GitHub Anda.
-3. Pada bagian **Build and deployment → Source**, pilih **GitHub Actions**.
-4. Setiap push ke `main` akan otomatis menjalankan `npm run lint`, `npm test`, `npm run build`, lalu menerbitkan folder `dist/` ke GitHub Pages.
+1. Push seluruh kode ke branch `main` (atau `master`) di repositori GitHub Anda (untuk akun GitHub Free, pastikan repositori bersifat **Public**).
+2. Buka **Settings → Pages** pada repositori GitHub Anda dan pastikan **Build and deployment → Source** diatur ke **GitHub Actions** (workflow juga mencoba mengaktifkannya secara otomatis).
+3. Setiap push ke `main`/`master` akan otomatis menjalankan `npm run lint`, `npm test`, `npm run build`, lalu menerbitkan folder `dist/` ke GitHub Pages.
 
 Anda juga bisa langsung men-deploy hasil `npm run build` (`dist/`) ke **Vercel**, **Netlify**, atau **Cloudflare Pages** tanpa konfigurasi tambahan.
 
