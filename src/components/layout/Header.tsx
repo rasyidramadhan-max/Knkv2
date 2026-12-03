@@ -1,0 +1,151 @@
+import React from 'react';
+import { Monitor, Plus, Smartphone } from 'lucide-react';
+import type { BrandConfig, TabId, ViewMode } from '../../types/erp';
+import { getBrandFallbackLogo } from '../../utils/format';
+
+export const PAGE_META: Record<TabId, { title: string; subtitle: string }> = {
+  dashboard: {
+    title: 'Dashboard',
+    subtitle: 'Ringkasan arus kas, piutang PO, bahan menipis, dan nilai aset',
+  },
+  pos: {
+    title: 'Kasir (POS)',
+    subtitle: 'Penjualan langsung di etalase dengan cetak struk',
+  },
+  preorder: {
+    title: 'Pre-Order (PO)',
+    subtitle: 'Kelola pesanan terjadwal, DP, dan status pengerjaan',
+  },
+  settlement: {
+    title: 'Pelunasan PO',
+    subtitle: 'Pantau piutang PO dan catat cicilan atau pelunasan',
+  },
+  production: {
+    title: 'Produksi & BOM',
+    subtitle: 'Pilih PO yang diproduksi, potong stok bahan, tambah stok produk',
+  },
+  products: {
+    title: 'Katalog Produk',
+    subtitle: 'Kelola produk berbasis foto, HPP, harga jual, dan resep BOM',
+  },
+  ingredients: {
+    title: 'Bahan Baku & Nota',
+    subtitle: 'Stok dapur dan input pembelian berdasarkan harga aktual nota',
+  },
+  cashflow: {
+    title: 'Arus Kas',
+    subtitle: 'Pencatatan uang masuk dan keluar lengkap dengan export CSV',
+  },
+  assets: {
+    title: 'Aset & Inventaris',
+    subtitle: 'Daftar peralatan oven, mixer, showcase, dan kondisi aset',
+  },
+  appscript: {
+    title: 'Apps Script & Sheets',
+    subtitle: 'Sinkronisasi database cloud gratis ke Google Sheets',
+  },
+};
+
+interface HeaderProps {
+  activeTab: TabId;
+  brand: BrandConfig;
+  viewMode: ViewMode;
+  onChangeViewMode: (mode: ViewMode) => void;
+  onOpenBrandModal: () => void;
+  onOpenPOModal: () => void;
+}
+
+export const Header: React.FC<HeaderProps> = ({
+  activeTab,
+  brand,
+  viewMode,
+  onChangeViewMode,
+  onOpenBrandModal,
+  onOpenPOModal,
+}) => {
+  const isMobileMode = viewMode === 'mobile';
+  const meta = PAGE_META[activeTab];
+  const fallbackLogo = getBrandFallbackLogo();
+
+  return (
+    <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-stone-200 px-3.5 sm:px-6 py-3 flex items-center justify-between gap-3">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <button
+          type="button"
+          onClick={onOpenBrandModal}
+          aria-label="Edit Profil Toko dan Logo"
+          className={`${isMobileMode ? 'flex' : 'flex lg:hidden'} shrink-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bakery-500`}
+        >
+          <img
+            src={brand.logo || fallbackLogo}
+            onError={(e) => {
+              e.currentTarget.src = fallbackLogo;
+            }}
+            referrerPolicy="no-referrer"
+            alt={`Logo ${brand.name}`}
+            className="w-9 h-9 rounded-xl object-cover border border-stone-200 bg-bakery-500"
+          />
+        </button>
+        <div className="min-w-0">
+          <p
+            className={`${
+              isMobileMode ? 'block' : 'block lg:hidden'
+            } text-[11px] font-bold text-bakery-700 truncate leading-none mb-0.5`}
+          >
+            {brand.name}
+          </p>
+          <h2 className="text-base sm:text-xl font-bold text-stone-900 leading-tight truncate">
+            {meta.title}
+          </h2>
+          {!isMobileMode && (
+            <p className="hidden sm:block text-xs text-stone-500 truncate">{meta.subtitle}</p>
+          )}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2 shrink-0">
+        <div
+          role="group"
+          aria-label="Mode tampilan"
+          className="inline-flex items-center bg-stone-100 p-1 rounded-xl border border-stone-200"
+        >
+          <button
+            type="button"
+            onClick={() => onChangeViewMode('desktop')}
+            aria-pressed={viewMode === 'desktop'}
+            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition flex items-center gap-1.5 whitespace-nowrap ${
+              viewMode === 'desktop'
+                ? 'bg-stone-900 text-white shadow-sm'
+                : 'text-stone-600 hover:text-stone-900'
+            }`}
+          >
+            <Monitor className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Desktop</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeViewMode('mobile')}
+            aria-pressed={viewMode === 'mobile'}
+            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition flex items-center gap-1.5 whitespace-nowrap ${
+              viewMode === 'mobile'
+                ? 'bg-bakery-600 text-white shadow-sm'
+                : 'text-stone-600 hover:text-stone-900'
+            }`}
+          >
+            <Smartphone className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">HP</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={onOpenPOModal}
+          className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-bakery-600 hover:bg-bakery-700 text-white text-xs font-semibold shadow-sm transition whitespace-nowrap shrink-0"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>PO</span>
+        </button>
+      </div>
+    </header>
+  );
+};

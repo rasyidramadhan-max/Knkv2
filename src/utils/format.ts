@@ -1,0 +1,81 @@
+export function formatRupiah(num: number | string | undefined): string {
+  return 'Rp ' + Math.round(Number(num) || 0).toLocaleString('id-ID');
+}
+
+export function formatDate(iso: string | undefined): string {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export function getProductFallbackImage(name?: string, category?: string): string {
+  const safeName = (name || 'Produk Bakery').replace(/[<>&"']/g, '').slice(0, 22);
+  const isBeverage = category === 'Minuman' || /kopi|teh|latte|matcha|minum/i.test(safeName);
+  const bg = isBeverage ? '#4a2c1d' : '#faeedf';
+  const accent = isBeverage ? '#ecbd8c' : '#a74d23';
+  const textFill = isBeverage ? '#fdf8f3' : '#6c341f';
+
+  const icon = isBeverage
+    ? `<path d="M132 58h56l-7 66a12 12 0 0 1-12 11h-18a12 12 0 0 1-12-11l-7-66Z" fill="none" stroke="${accent}" stroke-width="4" stroke-linejoin="round"/><path d="M126 58h68M146 42l4-10M162 42l4-10M176 42l4-10" stroke="${accent}" stroke-width="3.5" stroke-linecap="round"/><path d="M136 86h48" stroke="${accent}" stroke-width="3" stroke-dasharray="4 4"/>`
+    : `<path d="M112 104c0-22 22-38 48-38s48 16 48 38c0 10-8 16-20 16h-56c-12 0-20-6-20-16Z" fill="none" stroke="${accent}" stroke-width="4"/><path d="M138 74l8 18M160 68v24M182 74l-8 18" stroke="${accent}" stroke-width="3.5" stroke-linecap="round"/>`;
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="220" viewBox="0 0 320 220"><rect width="320" height="220" fill="${bg}"/><circle cx="160" cy="94" r="54" fill="${accent}" fill-opacity="0.12"/>${icon}<text x="160" y="172" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="700" fill="${textFill}">${safeName}</text></svg>`;
+
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+export function getBrandFallbackLogo(): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120"><rect width="120" height="120" rx="24" fill="#c96429"/><text x="60" y="72" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="42" font-weight="800" fill="#ffffff">BF</text></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+export function compressImageFile(
+  file: File,
+  maxSize: number,
+  callback: (dataUrl: string) => void
+): void {
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      let w = img.width;
+      let h = img.height;
+      if (w > h && w > maxSize) {
+        h = Math.round((h * maxSize) / w);
+        w = maxSize;
+      } else if (h >= w && h > maxSize) {
+        w = Math.round((w * maxSize) / h);
+        h = maxSize;
+      }
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(img, 0, 0, w, h);
+        callback(canvas.toDataURL('image/jpeg', 0.78));
+      }
+    };
+    if (typeof ev.target?.result === 'string') {
+      img.src = ev.target.result;
+    }
+  };
+  reader.readAsDataURL(file);
+}
+
+export function downloadCSV(csvText: string, filename: string): void {
+  const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}

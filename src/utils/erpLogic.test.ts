@@ -1,0 +1,244 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { AppState } from '../types/erp';
+import {
+  applyPOPayment,
+  applyPurchaseNota,
+  buildAssetsCSV,
+  buildCashflowCSV,
+  calculateBOMCost,
+  calculateCartTotals,
+  calculatePOTotals,
+  checkoutCart,
+  computeAssetMetrics,
+  computeDashboardMetrics,
+  executeProductionBatch,
+  rollbackProductionBatch,
+} from './erpLogic';
+
+function createFixtureState(): AppState {
+  return {
+    brand: {
+      name: 'BakeFlow Artisan Bakery',
+      subtitle: 'ERP Bakery, PO & POS',
+      address: 'Jl. Roti Hangat No. 12',
+      logo: '',
+    },
+    products: [
+      {
+        id: 'PRD-01',
+        image: '',
+        name: 'Butter Croissant',
+        category: 'Pastry',
+        cost: 11200,
+        price: 24000,
+        stock: 10,
+        bom: [
+          { ingredientId: 'BHN-01', qty: 0.1 },
+          { ingredientId: 'BHN-02', qty: 0.05 },
+        ],
+      },
+    ],
+    ingredients: [
+      { id: 'BHN-01', name: 'Tepung', unit: 'kg', stock: 5, minStock: 2, costPerUnit: 15000 },
+      { id: 'BHN-02', name: 'Butter', unit: 'kg', stock: 2, minStock: 1, costPerUnit: 160000 },
+    ],
+    purchases: [],
+    productions: [],
+    preorders: [
+      {
+        id: 'PO-101',
+        orderDate: '2026-12-01T08:00:00.000Z',
+        dueDate: '2026-12-03',
+        customer: 'Ibu Melati',
+        phone: '0812345',
+        status: 'Menunggu',
+        subtotal: 240000,
+        discount: 0,
+        total: 240000,
+        paidAmount: 100000,
+        note: '',
+        items: [{ id: 'PRD-01', name: 'Butter Croissant', price: 24000, qty: 10 }],
+        payments: [{ date: '2026-12-01T08:00:00.000Z', amount: 100000, method: 'Transfer', type: 'DP Awal' }],
+      },
+    ],
+    sales: [],
+    cashflow: [
+      {
+        id: 'CF-1',
+        date: '2026-12-01T08:00:00.000Z',
+        type: 'masuk',
+        category: 'DP Pre-Order',
+        note: 'DP #PO-101',
+        amount: 100000,
+      },
+    ],
+    assets: [
+      {
+        id: 'AST-01',
+        name: 'Oven Deck',
+        category: 'Peralatan Dapur',
+        qty: 2,
+        price: 5000000,
+        purchaseDate: '2026-01-01',
+        condition: 'Baik',
+        location: 'Dapur',
+      },
+      {
+        id: 'AST-02',
+        name: 'Mixer',
+        category: 'Peralatan Dapur',
+        qty: 1,
+        price: 3000000,
+        purchaseDate: '2026-01-01',
+        condition: 'Perlu Perawatan',
+        location: 'Dapur',
+      },
+    ],
+  };
+}
+
+test('calculateBOMCost computes unit ingredient cost accurately', () => {
+  const state = createFixtureState();
+  const cost = calculateBOMCost(state.products[0].bom, state.ingredients);
+  // 0.1 * 15000 + 0.05 * 160000 = 1500 + 8000 = 9500
+  assert.equal(cost, 9500);
+});
+
+test('calculateCartTotals and calculatePOTotals enforce floors and caps', () => {
+  const cartTotals = calculateCartTotals(
+    [{ id: 'PRD-01', name: 'Croissant', price: 24000, qty: 2 }],
+    8000,
+    50000
+  );
+  assert.deepEqual(cartTotals, { subtotal: 48000, discount: 8000, total: 40000, change: 10000 });
+
+  const poTotals = calculatePOTotals(
+    [{ id: 'PRD-01', name: 'Croissant', price: 24000, qty: 2 }],
+    0,
+    999999
+  );
+  assert.deepEqual(poTotals, { subtotal: 48000, discount: 0, total: 48000, dp: 48000, remaining: 0 });
+});
+
+test('executeProductionBatch deducts ingredients, adds product stock, updates PO status, and rolls back cleanly', () => {
+  const state = createFixtureState();
+  const result = executeProductionBatch(state, {
+    productId: 'PRD-01',
+    qty: 10,
+    poId: 'PO-101',
+    autoUpdatePOStatus: true,
+    batchId: 'BCH-TEST',
+    nowIso: '2026-12-02T10:00:00.000Z',
+  });
+
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+
+  assert.equal(result.nextState.products[0].stock, 20);
+  assert.equal(result.nextState.ingredients[0].stock, 4); // 5 - (0.1 * 10)
+  assert.equal(result.nextState.ingredients[1].stock, 1.5); // 2 - (0.05 * 10)
+  assert.equal(result.nextState.preorders[0].status, 'Diproses');
+  assert.equal(result.batch.totalCost, 95000);
+
+  // Rejects when insufficient stock
+  const overResult = executeProductionBatch(result.nextState, {
+    productId: 'PRD-01',
+    qty: 100,
+  });
+  assert.equal(overResult.ok, false);
+
+  // Rollback restores exact prior stocks
+  const rolledBack = rollbackProductionBatch(result.nextState, 'BCH-TEST');
+  assert.equal(rolledBack.products[0].stock, 10);
+  assert.equal(rolledBack.ingredients[0].stock, 5);
+  assert.equal(rolledBack.ingredients[1].stock, 2);
+  assert.equal(rolledBack.productions.length, 0);
+});
+
+test('checkoutCart deducts product stock and records sale + cashflow', () => {
+  const state = createFixtureState();
+  const res = checkoutCart(state, {
+    items: [{ id: 'PRD-01', name: 'Butter Croissant', price: 24000, qty: 3 }],
+    customer: 'Budi',
+    payment: 'QRIS',
+    discount: 2000,
+    invId: 'INV-999',
+  });
+
+  assert.equal(res.ok, true);
+  if (!res.ok) return;
+
+  assert.equal(res.nextState.products[0].stock, 7);
+  assert.equal(res.sale.total, 70000);
+  assert.equal(res.nextState.sales.length, 1);
+  assert.equal(res.nextState.cashflow[0].amount, 70000);
+  assert.equal(res.nextState.cashflow[0].type, 'masuk');
+});
+
+test('applyPOPayment marks PO settled and logs cashflow', () => {
+  const state = createFixtureState();
+  const res = applyPOPayment(state, {
+    poId: 'PO-101',
+    amount: 140000,
+    method: 'Tunai',
+  });
+
+  assert.equal(res.ok, true);
+  if (!res.ok) return;
+
+  assert.equal(res.isLunas, true);
+  assert.equal(res.nextState.preorders[0].paidAmount, 240000);
+  assert.equal(res.nextState.preorders[0].payments.length, 2);
+  assert.equal(res.nextState.cashflow[0].amount, 140000);
+});
+
+test('applyPurchaseNota updates ingredient stock, unit cost, and cashflow', () => {
+  const state = createFixtureState();
+  const res = applyPurchaseNota(state, {
+    notaNo: 'NOTA-55',
+    date: '2026-12-02',
+    supplier: 'TBK Sinar',
+    extraFee: 10000,
+    items: [
+      {
+        ingredientId: 'BHN-01',
+        name: 'Tepung',
+        unit: 'kg',
+        qty: 10,
+        actualTotal: 160000,
+        unitCost: 16000,
+      },
+    ],
+    updatePrice: true,
+    recordCashflow: true,
+  });
+
+  assert.equal(res.ok, true);
+  if (!res.ok) return;
+
+  assert.equal(res.nota.total, 170000);
+  assert.equal(res.nextState.ingredients[0].stock, 15);
+  assert.equal(res.nextState.ingredients[0].costPerUnit, 16000);
+  assert.equal(res.nextState.cashflow[0].type, 'keluar');
+  assert.equal(res.nextState.cashflow[0].amount, 170000);
+});
+
+test('computeDashboardMetrics, computeAssetMetrics, and CSV builders return expected values', () => {
+  const state = createFixtureState();
+  const dash = computeDashboardMetrics(state);
+  assert.equal(dash.cashIn, 100000);
+  assert.equal(dash.cashOut, 0);
+  assert.equal(dash.netCash, 100000);
+  assert.equal(dash.unpaidPOCount, 1);
+  assert.equal(dash.totalReceivable, 140000);
+  assert.equal(dash.totalAssetValue, 13000000);
+
+  const assetMetrics = computeAssetMetrics(state.assets);
+  assert.equal(assetMetrics.totalUnits, 3);
+  assert.equal(assetMetrics.goodUnits, 2);
+  assert.equal(assetMetrics.issueUnits, 1);
+
+  assert.ok(buildCashflowCSV(state.cashflow).includes('DP Pre-Order'));
+  assert.ok(buildAssetsCSV(state.assets).includes('Oven Deck'));
+});

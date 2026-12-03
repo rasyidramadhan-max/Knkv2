@@ -1,0 +1,114 @@
+// BakeFlow ERP Bakery — Google Apps Script Backend
+function getOrCreateSheet(ss, name, headers) {
+  var sheet = ss.getSheetByName(name);
+  if (!sheet) {
+    sheet = ss.insertSheet(name);
+    sheet.appendRow(headers);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight("bold");
+  }
+  return sheet;
+}
+
+function initSheets() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  getOrCreateSheet(ss, "Produk", ["ID", "FotoURL", "Nama", "Kategori", "HPP", "HargaJual", "Stok", "BOM"]);
+  getOrCreateSheet(ss, "BahanBaku", ["ID", "Nama", "Satuan", "Stok", "StokMin", "HargaSatuan"]);
+  getOrCreateSheet(ss, "NotaPembelian", ["NoNota", "Tanggal", "Supplier", "Ongkir", "TotalNota", "DetailItem"]);
+  getOrCreateSheet(ss, "Produksi", ["IDBatch", "Tanggal", "IDProduk", "NamaProduk", "Qty", "TotalHPP", "IDPO", "Catatan", "BahanTerpakai"]);
+  getOrCreateSheet(ss, "PreOrder", ["IDPO", "TanggalOrder", "TanggalAmbil", "Pelanggan", "NoHP", "Status", "Subtotal", "Diskon", "Total", "Terbayar", "Catatan", "DetailItem", "RiwayatBayar"]);
+  getOrCreateSheet(ss, "TransaksiPOS", ["NoStruk", "Tanggal", "Pelanggan", "Metode", "Subtotal", "Diskon", "Total", "DetailItem"]);
+  getOrCreateSheet(ss, "ArusKas", ["ID", "Tanggal", "Jenis", "Kategori", "Keterangan", "Nominal"]);
+  getOrCreateSheet(ss, "Aset", ["ID", "Nama", "Kategori", "Qty", "HargaSatuan", "TanggalBeli", "Kondisi", "Lokasi"]);
+  return ss;
+}
+
+function readTable(sheet, mapper) {
+  var rows = sheet.getDataRange().getValues();
+  if (rows.length <= 1) return [];
+  return rows.slice(1).filter(function(r) { return r[0] !== ""; }).map(mapper);
+}
+
+function overwriteSheet(sheet, headers, rows) {
+  sheet.clearContents();
+  sheet.appendRow(headers);
+  if (rows.length > 0) {
+    sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+  }
+}
+
+function jsonResponse(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function doGet(e) {
+  try {
+    var ss = initSheets();
+    var data = {
+      products: readTable(ss.getSheetByName("Produk"), function(r) {
+        return { id: String(r[0]), image: r[1], name: r[2], category: r[3], cost: Number(r[4]), price: Number(r[5]), stock: Number(r[6]), bom: JSON.parse(r[7] || "[]") };
+      }),
+      ingredients: readTable(ss.getSheetByName("BahanBaku"), function(r) {
+        return { id: String(r[0]), name: r[1], unit: r[2], stock: Number(r[3]), minStock: Number(r[4]), costPerUnit: Number(r[5]) };
+      }),
+      purchases: readTable(ss.getSheetByName("NotaPembelian"), function(r) {
+        return { id: String(r[0]), date: r[1], supplier: r[2], extraFee: Number(r[3]), total: Number(r[4]), items: JSON.parse(r[5] || "[]") };
+      }),
+      productions: readTable(ss.getSheetByName("Produksi"), function(r) {
+        return { id: String(r[0]), date: r[1], productId: String(r[2]), productName: r[3], qty: Number(r[4]), totalCost: Number(r[5]), poId: String(r[6] || ""), note: r[7], materialsUsed: JSON.parse(r[8] || "[]") };
+      }),
+      preorders: readTable(ss.getSheetByName("PreOrder"), function(r) {
+        return { id: String(r[0]), orderDate: r[1], dueDate: r[2], customer: r[3], phone: String(r[4]), status: r[5], subtotal: Number(r[6]), discount: Number(r[7]), total: Number(r[8]), paidAmount: Number(r[9]), note: r[10], items: JSON.parse(r[11] || "[]"), payments: JSON.parse(r[12] || "[]") };
+      }),
+      sales: readTable(ss.getSheetByName("TransaksiPOS"), function(r) {
+        return { id: String(r[0]), date: r[1], customer: r[2], payment: r[3], subtotal: Number(r[4]), discount: Number(r[5]), total: Number(r[6]), items: JSON.parse(r[7] || "[]") };
+      }),
+      cashflow: readTable(ss.getSheetByName("ArusKas"), function(r) {
+        return { id: String(r[0]), date: r[1], type: r[2], category: r[3], note: r[4], amount: Number(r[5]) };
+      }),
+      assets: readTable(ss.getSheetByName("Aset"), function(r) {
+        return { id: String(r[0]), name: r[1], category: r[2], qty: Number(r[3]), price: Number(r[4]), purchaseDate: r[5], condition: r[6], location: r[7] };
+      })
+    };
+    return jsonResponse({ status: "success", data: data });
+  } catch (err) {
+    return jsonResponse({ status: "error", message: err.toString() });
+  }
+}
+
+function doPost(e) {
+  try {
+    var ss = initSheets();
+    var req = JSON.parse(e.postData.contents);
+    if (req.action === "syncAll") {
+      var p = req.payload;
+      overwriteSheet(ss.getSheetByName("Produk"), ["ID", "FotoURL", "Nama", "Kategori", "HPP", "HargaJual", "Stok", "BOM"],
+        (p.products || []).map(function(x) { return [x.id, x.image || "", x.name, x.category, x.cost, x.price, x.stock, JSON.stringify(x.bom || [])]; })
+      );
+      overwriteSheet(ss.getSheetByName("BahanBaku"), ["ID", "Nama", "Satuan", "Stok", "StokMin", "HargaSatuan"],
+        (p.ingredients || []).map(function(x) { return [x.id, x.name, x.unit, x.stock, x.minStock, x.costPerUnit]; })
+      );
+      overwriteSheet(ss.getSheetByName("NotaPembelian"), ["NoNota", "Tanggal", "Supplier", "Ongkir", "TotalNota", "DetailItem"],
+        (p.purchases || []).map(function(x) { return [x.id, x.date, x.supplier, x.extraFee || 0, x.total, JSON.stringify(x.items || [])]; })
+      );
+      overwriteSheet(ss.getSheetByName("Produksi"), ["IDBatch", "Tanggal", "IDProduk", "NamaProduk", "Qty", "TotalHPP", "IDPO", "Catatan", "BahanTerpakai"],
+        (p.productions || []).map(function(x) { return [x.id, x.date, x.productId, x.productName, x.qty, x.totalCost, x.poId || "", x.note, JSON.stringify(x.materialsUsed || [])]; })
+      );
+      overwriteSheet(ss.getSheetByName("PreOrder"), ["IDPO", "TanggalOrder", "TanggalAmbil", "Pelanggan", "NoHP", "Status", "Subtotal", "Diskon", "Total", "Terbayar", "Catatan", "DetailItem", "RiwayatBayar"],
+        (p.preorders || []).map(function(x) { return [x.id, x.orderDate, x.dueDate, x.customer, x.phone, x.status, x.subtotal, x.discount, x.total, x.paidAmount, x.note, JSON.stringify(x.items || []), JSON.stringify(x.payments || [])]; })
+      );
+      overwriteSheet(ss.getSheetByName("TransaksiPOS"), ["NoStruk", "Tanggal", "Pelanggan", "Metode", "Subtotal", "Diskon", "Total", "DetailItem"],
+        (p.sales || []).map(function(x) { return [x.id, x.date, x.customer, x.payment, x.subtotal, x.discount, x.total, JSON.stringify(x.items || [])]; })
+      );
+      overwriteSheet(ss.getSheetByName("ArusKas"), ["ID", "Tanggal", "Jenis", "Kategori", "Keterangan", "Nominal"],
+        (p.cashflow || []).map(function(x) { return [x.id, x.date, x.type, x.category, x.note, x.amount]; })
+      );
+      overwriteSheet(ss.getSheetByName("Aset"), ["ID", "Nama", "Kategori", "Qty", "HargaSatuan", "TanggalBeli", "Kondisi", "Lokasi"],
+        (p.assets || []).map(function(x) { return [x.id, x.name, x.category, x.qty, x.price, x.purchaseDate, x.condition, x.location || ""]; })
+      );
+      return jsonResponse({ status: "success", message: "Sinkronisasi berhasil" });
+    }
+    return jsonResponse({ status: "error", message: "Action tidak dikenali" });
+  } catch (err) {
+    return jsonResponse({ status: "error", message: err.toString() });
+  }
+}
