@@ -1,15 +1,18 @@
 import React, { useState } from 'react';
-import { Printer } from 'lucide-react';
-import type { POStatus, PreOrder } from '../../types/erp';
+import { CheckCircle2, Flame, Printer } from 'lucide-react';
+import type { POStatus, PreOrder, ProductionBatch } from '../../types/erp';
+import { getPOProductionProgress } from '../../utils/erpLogic';
 import { formatRupiah } from '../../utils/format';
 
 interface PreOrderViewProps {
   preorders: PreOrder[];
+  productions: ProductionBatch[];
   isMobileMode: boolean;
   onOpenNewPO: () => void;
   onUpdateStatus: (poId: string, status: POStatus) => void;
   onPrintPO: (po: PreOrder) => void;
   onOpenPayPO: (po: PreOrder) => void;
+  onProducePO: (poId: string) => void;
 }
 
 const STATUS_OPTIONS: POStatus[] = [
@@ -22,11 +25,13 @@ const STATUS_OPTIONS: POStatus[] = [
 
 export const PreOrderView: React.FC<PreOrderViewProps> = ({
   preorders,
+  productions,
   isMobileMode,
   onOpenNewPO,
   onUpdateStatus,
   onPrintPO,
   onOpenPayPO,
+  onProducePO,
 }) => {
   const [statusFilter, setStatusFilter] = useState('all');
   const [search, setSearch] = useState('');
@@ -82,13 +87,23 @@ export const PreOrderView: React.FC<PreOrderViewProps> = ({
           filtered.map((po) => {
             const remain = Math.max(0, Number(po.total) - Number(po.paidAmount));
             const isPaid = remain === 0;
+            const isDone = po.status === 'Selesai';
+            const isCancelled = po.status === 'Dibatalkan';
+            const stockDeducted = Boolean(po.stockDeducted ?? isDone);
+            const { producedByProduct } = getPOProductionProgress(po, productions, preorders);
+            const totalOrderedPcs = po.items.reduce((s, it) => s + Number(it.qty), 0);
+            const totalProducedPcs = po.items.reduce(
+              (s, it) => s + Math.min(Number(it.qty), producedByProduct[it.id] || 0),
+              0
+            );
+
             return (
               <div
                 key={po.id}
                 className="bg-white rounded-2xl border border-stone-200/80 p-3.5 sm:p-4 space-y-2.5 sm:space-y-3"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-extrabold text-stone-900 text-sm">{po.id}</span>
                       <span
@@ -99,19 +114,32 @@ export const PreOrderView: React.FC<PreOrderViewProps> = ({
                         · {isPaid ? 'LUNAS' : `Sisa ${formatRupiah(remain)}`}
                       </span>
                     </div>
-                    <p className="text-xs font-semibold text-stone-700 mt-0.5">
+                    <p className="text-xs font-semibold text-stone-700 mt-0.5 truncate">
                       {po.customer}
                       {po.phone ? ` · ${po.phone}` : ''}
                     </p>
-                    <p className="text-[11px] text-bakery-700 font-semibold">
-                      Ambil: {po.dueDate}
-                    </p>
+                    <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                      <span className="text-[11px] text-bakery-700 font-semibold">
+                        Ambil: {po.dueDate}
+                      </span>
+                      {stockDeducted ? (
+                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md">
+                          Stok Terpotong ✓
+                        </span>
+                      ) : (
+                        !isCancelled && (
+                          <span className="text-[10px] font-semibold text-stone-500 bg-stone-100 px-1.5 py-0.5 rounded-md tabular-nums">
+                            Produksi: {totalProducedPcs}/{totalOrderedPcs} pcs
+                          </span>
+                        )
+                      )}
+                    </div>
                   </div>
                   <select
                     aria-label={`Ubah status ${po.id}`}
                     value={po.status}
                     onChange={(e) => onUpdateStatus(po.id, e.target.value as POStatus)}
-                    className="px-2.5 py-1.5 rounded-xl border border-stone-200 bg-stone-50 text-[11px] font-bold"
+                    className="px-2.5 py-1.5 rounded-xl border border-stone-200 bg-stone-50 text-[11px] font-bold shrink-0"
                   >
                     {STATUS_OPTIONS.map((s) => (
                       <option key={s} value={s}>
@@ -137,11 +165,21 @@ export const PreOrderView: React.FC<PreOrderViewProps> = ({
                   )}
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <span className="text-xs font-extrabold text-stone-900 tabular-nums">
                     Total: {formatRupiah(po.total)}
                   </span>
-                  <div className="flex gap-1.5">
+                  <div className="flex flex-wrap gap-1.5">
+                    {(po.status === 'Menunggu' || po.status === 'Diproses') && (
+                      <button
+                        type="button"
+                        onClick={() => onProducePO(po.id)}
+                        className="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-xs font-semibold text-amber-900 inline-flex items-center gap-1"
+                      >
+                        <Flame className="w-3.5 h-3.5 text-bakery-600" />
+                        <span>Produksi</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => onPrintPO(po)}
@@ -150,13 +188,24 @@ export const PreOrderView: React.FC<PreOrderViewProps> = ({
                       <Printer className="w-3.5 h-3.5" />
                       <span>Faktur</span>
                     </button>
-                    {!isPaid && po.status !== 'Dibatalkan' && (
+                    {!isPaid && !isCancelled && (
                       <button
                         type="button"
                         onClick={() => onOpenPayPO(po)}
-                        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                        className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
                       >
                         Bayar
+                      </button>
+                    )}
+                    {!isDone && !isCancelled && (
+                      <button
+                        type="button"
+                        onClick={() => onUpdateStatus(po.id, 'Selesai')}
+                        title="Tandai PO Selesai & Potong Stok Produk"
+                        className="px-2.5 py-1.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold inline-flex items-center gap-1"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Selesai</span>
                       </button>
                     )}
                   </div>

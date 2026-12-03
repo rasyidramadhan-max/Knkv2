@@ -13,6 +13,8 @@ interface ProductionViewProps {
   ingredients: Ingredient[];
   preorders: PreOrder[];
   productions: ProductionBatch[];
+  preselectedPoId?: string | null;
+  onClearPreselectedPo?: () => void;
   isMobileMode: boolean;
   onExecuteProduction: (params: {
     productId: string;
@@ -32,6 +34,8 @@ export const ProductionView: React.FC<ProductionViewProps> = ({
   ingredients,
   preorders,
   productions,
+  preselectedPoId,
+  onClearPreselectedPo,
   isMobileMode,
   onExecuteProduction,
   onRollbackProduction,
@@ -49,6 +53,13 @@ export const ProductionView: React.FC<ProductionViewProps> = ({
     () => preorders.filter((p) => ['Menunggu', 'Diproses'].includes(p.status)),
     [preorders]
   );
+
+  useEffect(() => {
+    if (preselectedPoId && activePOs.some((po) => po.id === preselectedPoId)) {
+      setSelectedPoIds((prev) => (prev.includes(preselectedPoId) ? prev : [...prev, preselectedPoId]));
+      onClearPreselectedPo?.();
+    }
+  }, [preselectedPoId, activePOs, onClearPreselectedPo]);
 
   useEffect(() => {
     if (!products.some((p) => p.id === selectedProductId) && products[0]) {

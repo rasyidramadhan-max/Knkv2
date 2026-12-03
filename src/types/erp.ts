@@ -121,6 +121,8 @@ export interface PreOrder {
   note: string;
   items: OrderLineItem[];
   payments: POPayment[];
+  stockDeducted?: boolean;
+  stockDeductedItems?: Record<string, number>;
 }
 
 export interface Sale {
@@ -182,6 +184,18 @@ export interface ReceiptData {
   paidAmount?: number;
   cashReceived?: number;
   change?: number;
+}
+
+export interface ReceiptTemplateConfig {
+  storeName: string;
+  address: string;
+  phoneOrCode: string;
+  cashierName: string;
+  showLogo: boolean;
+  showCashier: boolean;
+  sawtoothEdge: boolean;
+  footerTitle: string;
+  footerSubtitle: string;
 }
 
 export interface ToastMessage {

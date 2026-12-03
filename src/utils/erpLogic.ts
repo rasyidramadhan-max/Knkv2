@@ -246,6 +246,131 @@ export function rollbackProductionBatch(state: AppState, batchId: string): AppSt
   };
 }
 
+export function applyPOStatusChange(
+  state: AppState,
+  poId: string,
+  nextStatus: string
+): {
+  nextState: AppState;
+  stockAction: 'deducted' | 'restored' | 'none';
+  shortItems: string[];
+  deductedDetails: string[];
+} {
+  const targetPO = state.preorders.find((p) => p.id === poId);
+  if (!targetPO) {
+    return { nextState: state, stockAction: 'none', shortItems: [], deductedDetails: [] };
+  }
+
+  const wasDeducted = Boolean(targetPO.stockDeducted ?? (targetPO.status === 'Selesai'));
+
+  // Transition into Selesai -> deduct ordered items from ready product stock
+  if (nextStatus === 'Selesai' && !wasDeducted) {
+    const orderedByProduct: Record<string, number> = {};
+    for (const item of targetPO.items) {
+      orderedByProduct[item.id] = (orderedByProduct[item.id] || 0) + Number(item.qty);
+    }
+
+    const deductedMap: Record<string, number> = {};
+    const shortItems: string[] = [];
+    const deductedDetails: string[] = [];
+
+    const nextProducts = state.products.map((prod) => {
+      const ordered = orderedByProduct[prod.id] || 0;
+      if (ordered <= 0) return prod;
+      const available = Math.max(0, Number(prod.stock) || 0);
+      const deductQty = Math.min(available, ordered);
+      if (available < ordered) {
+        shortItems.push(`${prod.name} (tersedia ${available}, order ${ordered})`);
+      }
+      deductedMap[prod.id] = deductQty;
+      if (deductQty > 0) {
+        deductedDetails.push(`${prod.name} -${deductQty}`);
+      }
+      return {
+        ...prod,
+        stock: available - deductQty,
+      };
+    });
+
+    const nextPreorders = state.preorders.map((po) =>
+      po.id === poId
+        ? {
+            ...po,
+            status: nextStatus,
+            stockDeducted: true,
+            stockDeductedItems: deductedMap,
+          }
+        : po
+    );
+
+    return {
+      nextState: {
+        ...state,
+        products: nextProducts,
+        preorders: nextPreorders,
+      },
+      stockAction: 'deducted',
+      shortItems,
+      deductedDetails,
+    };
+  }
+
+  // Transition out of Selesai -> restore previously deducted product stock
+  if (nextStatus !== 'Selesai' && wasDeducted) {
+    const restoreMap: Record<string, number> = {};
+    if (targetPO.stockDeductedItems) {
+      for (const [id, qty] of Object.entries(targetPO.stockDeductedItems)) {
+        restoreMap[id] = Number(qty) || 0;
+      }
+    } else {
+      for (const item of targetPO.items) {
+        restoreMap[item.id] = (restoreMap[item.id] || 0) + Number(item.qty);
+      }
+    }
+
+    const nextProducts = state.products.map((prod) => {
+      const addBack = restoreMap[prod.id] || 0;
+      if (addBack <= 0) return prod;
+      return {
+        ...prod,
+        stock: Number(prod.stock) + addBack,
+      };
+    });
+
+    const nextPreorders = state.preorders.map((po) =>
+      po.id === poId
+        ? {
+            ...po,
+            status: nextStatus,
+            stockDeducted: false,
+            stockDeductedItems: undefined,
+          }
+        : po
+    );
+
+    return {
+      nextState: {
+        ...state,
+        products: nextProducts,
+        preorders: nextPreorders,
+      },
+      stockAction: 'restored',
+      shortItems: [],
+      deductedDetails: [],
+    };
+  }
+
+  const nextPreorders = state.preorders.map((po) =>
+    po.id === poId ? { ...po, status: nextStatus } : po
+  );
+  return {
+    nextState: { ...state, preorders: nextPreorders },
+    stockAction: 'none',
+    shortItems: [],
+    deductedDetails: [],
+  };
+}
+
 export function applyPOPayment(
   state: AppState,
   params: {

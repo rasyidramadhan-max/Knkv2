@@ -4,6 +4,7 @@ import type { AppState } from '../types/erp';
 import {
   aggregateMultiplePOItems,
   applyPOPayment,
+  applyPOStatusChange,
   applyPurchaseNota,
   buildAssetsCSV,
   buildCashflowCSV,
@@ -330,4 +331,36 @@ test('aggregateMultiplePOItems sums bread needs across multiple POs and tracks m
   assert.equal(sourdoughNeed?.remainQty, 4);
   assert.equal(afterSummary.totalRemainPcs, 4);
   assert.deepEqual(afterSummary.readyPOIds, ['PO-101']);
+});
+
+test('applyPOStatusChange deducts product stock on Selesai, prevents double deduction, and restores on revert', () => {
+  const base = createFixtureState(); // PRD-01 stock = 10, PO-101 orders 10
+  const finished = applyPOStatusChange(base, 'PO-101', 'Selesai');
+  assert.equal(finished.stockAction, 'deducted');
+  assert.equal(finished.nextState.products[0].stock, 0);
+  assert.equal(finished.nextState.preorders[0].stockDeducted, true);
+
+  // Calling Selesai again does NOT deduct twice
+  const repeat = applyPOStatusChange(finished.nextState, 'PO-101', 'Selesai');
+  assert.equal(repeat.stockAction, 'none');
+  assert.equal(repeat.nextState.products[0].stock, 0);
+
+  // Reverting status out of Selesai restores exact deducted stock
+  const reverted = applyPOStatusChange(finished.nextState, 'PO-101', 'Diproses');
+  assert.equal(reverted.stockAction, 'restored');
+  assert.equal(reverted.nextState.products[0].stock, 10);
+  assert.equal(reverted.nextState.preorders[0].stockDeducted, false);
+
+  // Completing with less stock than ordered clamps cleanly and restores exact deducted amount
+  const lowStockState: AppState = {
+    ...base,
+    products: [{ ...base.products[0], stock: 4 }],
+  };
+  const partialFinish = applyPOStatusChange(lowStockState, 'PO-101', 'Selesai');
+  assert.equal(partialFinish.stockAction, 'deducted');
+  assert.equal(partialFinish.nextState.products[0].stock, 0);
+  assert.equal(partialFinish.shortItems.length, 1);
+
+  const partialRevert = applyPOStatusChange(partialFinish.nextState, 'PO-101', 'Dibatalkan');
+  assert.equal(partialRevert.nextState.products[0].stock, 4);
 });

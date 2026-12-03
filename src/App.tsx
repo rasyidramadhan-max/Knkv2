@@ -46,6 +46,7 @@ import type {
 } from './types/erp';
 import {
   applyPOPayment,
+  applyPOStatusChange,
   applyPurchaseNota,
   buildAssetsCSV,
   buildCashflowCSV,
@@ -177,6 +178,7 @@ export default function App() {
   const [editingBOMProduct, setEditingBOMProduct] = useState<Product | null>(null);
   const [isPOModalOpen, setPOModalOpen] = useState(false);
   const [payingPO, setPayingPO] = useState<PreOrder | null>(null);
+  const [preselectedProductionPoId, setPreselectedProductionPoId] = useState<string | null>(null);
   const [isIngredientModalOpen, setIngredientModalOpen] = useState(false);
   const [isPurchaseNotaOpen, setPurchaseNotaOpen] = useState(false);
   const [preselectIngId, setPreselectIngId] = useState<string | null>(null);
@@ -277,11 +279,16 @@ export default function App() {
                       ),
                     }
                   : prev.brand;
+              const incomingPreorders = (json.data?.preorders || []).map((po) => ({
+                ...po,
+                stockDeducted: po.stockDeducted ?? (po.status === 'Selesai'),
+              }));
               const merged: AppState = {
                 ...prev,
                 ...json.data,
                 brand: incomingBrand,
                 products: incomingProducts.length > 0 ? incomingProducts : prev.products,
+                preorders: json.data?.preorders ? incomingPreorders : prev.preorders,
               };
               localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
               return merged;
@@ -478,11 +485,25 @@ export default function App() {
   };
 
   const handleUpdatePOStatus = (poId: string, status: POStatus) => {
-    const nextPreorders = state.preorders.map((po) =>
-      po.id === poId ? { ...po, status } : po
-    );
-    commitState({ ...state, preorders: nextPreorders }, true);
-    notify(`Status ${poId} diubah ke ${status}.`, 'info');
+    const res = applyPOStatusChange(state, poId, status);
+    commitState(res.nextState, true);
+    if (res.stockAction === 'deducted') {
+      if (res.shortItems.length > 0) {
+        notify(
+          `${poId} Selesai & stok terpotong (catatan: stok kurang pada ${res.shortItems.join(', ')}; jalankan Produksi & BOM agar bahan baku terpotong).`,
+          'info'
+        );
+      } else {
+        notify(
+          `${poId} Selesai! Stok produk terpotong (${res.deductedDetails.join(', ')}).`,
+          'success'
+        );
+      }
+    } else if (res.stockAction === 'restored') {
+      notify(`Status ${poId} diubah ke ${status} & stok produk dikembalikan.`, 'info');
+    } else {
+      notify(`Status ${poId} diubah ke ${status}.`, 'info');
+    }
   };
 
   const handleSubmitPOPayment = (poId: string, amount: number, method: PaymentMethod) => {
@@ -783,9 +804,14 @@ export default function App() {
             {activeTab === 'preorder' && (
               <PreOrderView
                 preorders={state.preorders}
+                productions={state.productions}
                 isMobileMode={isMobileMode}
                 onOpenNewPO={() => setPOModalOpen(true)}
                 onUpdateStatus={handleUpdatePOStatus}
+                onProducePO={(poId) => {
+                  setPreselectedProductionPoId(poId);
+                  setActiveTab('production');
+                }}
                 onPrintPO={(po) =>
                   setReceipt({
                     title: 'FAKTUR PRE-ORDER',
@@ -838,6 +864,8 @@ export default function App() {
                 ingredients={state.ingredients}
                 preorders={state.preorders}
                 productions={state.productions}
+                preselectedPoId={preselectedProductionPoId}
+                onClearPreselectedPo={() => setPreselectedProductionPoId(null)}
                 isMobileMode={isMobileMode}
                 onExecuteProduction={handleExecuteProduction}
                 onRollbackProduction={handleRollbackProduction}

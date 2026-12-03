@@ -1,14 +1,14 @@
-import type { BrandConfig, ReceiptData } from '../types/erp';
+import type { BrandConfig, ReceiptData, ReceiptTemplateConfig } from '../types/erp';
 import { formatDate, formatRupiah } from './format';
 
 export type ReceiptPaperFormat = '58mm' | '80mm' | 'a4';
 
 const THERMAL_SERVICE_UUIDS: string[] = [
-  '000018f0-0000-1000-8000-00805f9b34fb', // Standard BLE thermal printer (Epson/Xprinter/Panda/Blueprint)
-  '49535343-fe7d-4ae5-8fa9-9fafd205e455', // ISSC / Microchip transparent UART
-  '0000ffe0-0000-1000-8000-00805f9b34fb', // HM-10 / generic serial BLE
-  'e7810a71-73ae-499d-8c15-faa9aef0c3f2', // Star / Goojprt BLE service
-  '0000ff00-0000-1000-8000-00805f9b34fb', // Generic thermal printer service
+  '000018f0-0000-1000-8000-00805f9b34fb',
+  '49535343-fe7d-4ae5-8fa9-9fafd205e455',
+  '0000ffe0-0000-1000-8000-00805f9b34fb',
+  'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+  '0000ff00-0000-1000-8000-00805f9b34fb',
 ];
 
 interface BluetoothCharacteristicLike {
@@ -40,6 +40,35 @@ interface BluetoothDeviceLike {
 
 let activePrinterDevice: BluetoothDeviceLike | null = null;
 let activePrinterChar: BluetoothCharacteristicLike | null = null;
+
+export function getDefaultReceiptTemplate(brand: BrandConfig): ReceiptTemplateConfig {
+  return {
+    storeName: brand.name || 'BakeFlow Artisan Bakery',
+    address: brand.address || '',
+    phoneOrCode: '',
+    cashierName: 'Kasir',
+    showLogo: true,
+    showCashier: true,
+    sawtoothEdge: true,
+    footerTitle: 'Terima kasih telah berbelanja!',
+    footerSubtitle: '',
+  };
+}
+
+export function formatReceiptDateParts(iso: string): { dateStr: string; timeStr: string } {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) {
+    return { dateStr: iso.slice(0, 10) || '-', timeStr: '' };
+  }
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const dateStr = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const timeStr = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return { dateStr, timeStr };
+}
+
+export function formatUnitNumber(num: number | string | undefined): string {
+  return Math.round(Number(num) || 0).toLocaleString('id-ID');
+}
 
 function sanitizeAscii(text: string): string {
   return (text || '')
@@ -82,11 +111,12 @@ function wrapLine(text: string, cols: number): string[] {
 export function buildEscPosReceiptBytes(
   receipt: ReceiptData,
   brand: BrandConfig,
-  paperWidth: '58mm' | '80mm' = '58mm'
+  paperWidth: '58mm' | '80mm' = '58mm',
+  template?: ReceiptTemplateConfig
 ): Uint8Array {
+  const tpl = template || getDefaultReceiptTemplate(brand);
   const cols = paperWidth === '80mm' ? 48 : 32;
   const divider = '-'.repeat(cols);
-  const doubleDivider = '='.repeat(cols);
   const bytes: number[] = [];
 
   const pushBytes = (...vals: number[]) => {
@@ -97,10 +127,9 @@ export function buildEscPosReceiptBytes(
     for (let i = 0; i < clean.length; i += 1) {
       bytes.push(clean.charCodeAt(i));
     }
-    bytes.push(0x0a); // LF
+    bytes.push(0x0a);
   };
 
-  // Commands
   const ESC = 0x1b;
   const GS = 0x1d;
   const alignLeft = () => pushBytes(ESC, 0x61, 0x00);
@@ -108,71 +137,71 @@ export function buildEscPosReceiptBytes(
   const boldOn = () => pushBytes(ESC, 0x45, 0x01);
   const boldOff = () => pushBytes(ESC, 0x45, 0x00);
 
-  // Initialize printer
   pushBytes(ESC, 0x40);
 
   // Header
   alignCenter();
   boldOn();
-  for (const l of wrapLine(brand.name || 'Bakery', cols)) {
+  for (const l of wrapLine(tpl.storeName || brand.name || 'Bakery', cols)) {
     pushText(l);
   }
   boldOff();
-  if (brand.address) {
-    for (const l of wrapLine(brand.address, cols)) {
+  if (tpl.address || brand.address) {
+    for (const l of wrapLine(tpl.address || brand.address, cols)) {
       pushText(l);
     }
   }
-  pushText(doubleDivider);
+  if (tpl.phoneOrCode) {
+    pushText(tpl.phoneOrCode);
+  }
+  pushText(divider);
 
-  // Metadata
+  // Two-column metadata block
   alignLeft();
-  boldOn();
-  pushText(`${receipt.title}`);
-  boldOff();
-  pushText(formatEscPosRow('No', receipt.id, cols));
-  pushText(formatEscPosRow('Tgl', formatDate(receipt.date), cols));
-  pushText(formatEscPosRow('Pelanggan', receipt.customer, cols));
-  if (receipt.customerPhone) {
-    pushText(formatEscPosRow('HP', receipt.customerPhone, cols));
-  }
-  if (receipt.dueDate) {
-    pushText(formatEscPosRow('Ambil', receipt.dueDate, cols));
-  }
-  pushText(formatEscPosRow('Bayar', receipt.payment, cols));
+  const { dateStr, timeStr } = formatReceiptDateParts(receipt.date);
+  const rightTop = tpl.showCashier && tpl.cashierName ? tpl.cashierName : '';
+  pushText(formatEscPosRow(dateStr, rightTop, cols));
+  pushText(formatEscPosRow(timeStr || '-', receipt.customer, cols));
+  const dueOrPhone = receipt.dueDate
+    ? `Ambil: ${receipt.dueDate}`
+    : receipt.customerPhone || '';
+  pushText(formatEscPosRow(`No.${receipt.id}`, dueOrPhone, cols));
   pushText(divider);
 
   // Items
   for (const item of receipt.items) {
+    boldOn();
     for (const nameLine of wrapLine(item.name, cols)) {
       pushText(nameLine);
     }
-    const qtyUnit = `  ${item.qty} x ${formatRupiah(item.price)}`;
+    boldOff();
+    const qtyUnit = `${item.qty} x ${formatUnitNumber(item.price)}`;
     const lineTotal = formatRupiah(Number(item.price) * Number(item.qty));
     pushText(formatEscPosRow(qtyUnit, lineTotal, cols));
   }
   pushText(divider);
 
   // Totals
-  pushText(formatEscPosRow('Subtotal', formatRupiah(receipt.subtotal), cols));
   if (receipt.discount > 0) {
+    pushText(formatEscPosRow('Subtotal', formatRupiah(receipt.subtotal), cols));
     pushText(formatEscPosRow('Diskon', `-${formatRupiah(receipt.discount)}`, cols));
   }
   boldOn();
-  pushText(formatEscPosRow('TOTAL', formatRupiah(receipt.total), cols));
+  pushText(formatEscPosRow('Total', formatRupiah(receipt.total), cols));
   boldOff();
-
-  if (receipt.cashReceived !== undefined && receipt.cashReceived > 0) {
-    pushText(formatEscPosRow('Diterima', formatRupiah(receipt.cashReceived), cols));
-    pushText(formatEscPosRow('Kembali', formatRupiah(receipt.change || 0), cols));
-  }
 
   if (receipt.paidAmount !== undefined) {
     const remain = Math.max(0, Number(receipt.total) - Number(receipt.paidAmount));
-    pushText(formatEscPosRow('Terbayar', formatRupiah(receipt.paidAmount), cols));
+    pushText(formatEscPosRow(`Bayar (${receipt.payment})`, formatRupiah(receipt.paidAmount), cols));
     boldOn();
     pushText(formatEscPosRow('Sisa', formatRupiah(remain), cols));
     boldOff();
+  } else if (receipt.cashReceived !== undefined && receipt.cashReceived > 0) {
+    pushText(formatEscPosRow(`Bayar (${receipt.payment})`, formatRupiah(receipt.cashReceived), cols));
+    pushText(formatEscPosRow('Kembali', formatRupiah(receipt.change || 0), cols));
+  } else {
+    pushText(formatEscPosRow(`Bayar (${receipt.payment})`, formatRupiah(receipt.total), cols));
+    pushText(formatEscPosRow('Kembali', 'Rp 0', cols));
   }
 
   if (receipt.note) {
@@ -182,12 +211,18 @@ export function buildEscPosReceiptBytes(
     }
   }
 
-  pushText(doubleDivider);
-  alignCenter();
-  pushText('Terima kasih telah berbelanja!');
-  pushBytes(0x0a, 0x0a, 0x0a, 0x0a);
+  if (tpl.footerTitle || tpl.footerSubtitle) {
+    pushText('');
+    alignCenter();
+    if (tpl.footerTitle) {
+      for (const l of wrapLine(tpl.footerTitle, cols)) pushText(l);
+    }
+    if (tpl.footerSubtitle) {
+      for (const l of wrapLine(tpl.footerSubtitle, cols)) pushText(l);
+    }
+  }
 
-  // Partial cut (ignored gracefully by printers without cutter)
+  pushBytes(0x0a, 0x0a, 0x0a, 0x0a);
   pushBytes(GS, 0x56, 0x42, 0x00);
 
   return new Uint8Array(bytes);
@@ -242,7 +277,8 @@ async function writeChunkedEscPos(
 export async function printViaWebBluetooth(
   receipt: ReceiptData,
   brand: BrandConfig,
-  paperWidth: '58mm' | '80mm' = '58mm'
+  paperWidth: '58mm' | '80mm' = '58mm',
+  template?: ReceiptTemplateConfig
 ): Promise<{ printerName: string }> {
   const nav = navigator as Navigator & {
     bluetooth?: {
@@ -295,7 +331,7 @@ export async function printViaWebBluetooth(
 
     if (!foundChar) {
       throw new Error(
-        'Printer terhubung tetapi tidak ditemukan kanal cetak ESC/POS BLE. Pastikan printer mendukung BLE atau gunakan Cetak Sistem / PDF.'
+        'Printer terhubung tetapi tidak ditemukan kanal cetak ESC/POS BLE. Pastikan printer mendukung BLE atau gunakan Cetak / PDF.'
       );
     }
 
@@ -304,7 +340,7 @@ export async function printViaWebBluetooth(
     char = foundChar;
   }
 
-  const escpos = buildEscPosReceiptBytes(receipt, brand, paperWidth);
+  const escpos = buildEscPosReceiptBytes(receipt, brand, paperWidth, template);
   await writeChunkedEscPos(char, escpos);
   return { printerName: device.name || 'Printer Bluetooth' };
 }
@@ -322,19 +358,26 @@ export function buildPrintableReceiptHtml(
   receipt: ReceiptData,
   brand: BrandConfig,
   format: ReceiptPaperFormat = '80mm',
-  logoUrl?: string
+  logoUrl?: string,
+  template?: ReceiptTemplateConfig
 ): string {
-  const safeName = escapeHtml(brand.name || 'BakeFlow Bakery');
-  const safeAddr = escapeHtml(brand.address || '');
+  const tpl = template || getDefaultReceiptTemplate(brand);
+  const safeName = escapeHtml(tpl.storeName || brand.name || 'BakeFlow Bakery');
+  const safeAddr = escapeHtml(tpl.address || brand.address || '');
+  const safePhoneOrCode = escapeHtml(tpl.phoneOrCode || '');
+  const safeCashier = tpl.showCashier && tpl.cashierName ? escapeHtml(tpl.cashierName) : '';
   const safeTitle = escapeHtml(receipt.title);
   const safeId = escapeHtml(receipt.id);
   const safeDate = escapeHtml(formatDate(receipt.date));
+  const { dateStr, timeStr } = formatReceiptDateParts(receipt.date);
   const safeCustomer = escapeHtml(receipt.customer);
   const safePhone = receipt.customerPhone ? escapeHtml(receipt.customerPhone) : '';
   const safeDue = receipt.dueDate ? escapeHtml(receipt.dueDate) : '';
   const safePayment = escapeHtml(receipt.payment);
   const safeNote = receipt.note ? escapeHtml(receipt.note) : '';
-  const safeLogo = logoUrl ? escapeHtml(logoUrl) : '';
+  const safeFooter1 = escapeHtml(tpl.footerTitle || '');
+  const safeFooter2 = escapeHtml(tpl.footerSubtitle || '');
+  const safeLogo = tpl.showLogo && logoUrl ? escapeHtml(logoUrl) : '';
   const remain =
     receipt.paidAmount !== undefined
       ? Math.max(0, Number(receipt.total) - Number(receipt.paidAmount))
@@ -365,7 +408,7 @@ export function buildPrintableReceiptHtml(
   body { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; color: #1c1917; margin: 0; font-size: 12px; line-height: 1.5; }
   .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #292524; padding-bottom: 14px; margin-bottom: 16px; gap: 16px; }
   .brand { display: flex; align-items: center; gap: 12px; }
-  .brand img { width: 52px; height: 52px; border-radius: 10px; object-fit: cover; border: 1px solid #d6d3d1; }
+  .brand img { width: 52px; height: 52px; border-radius: 9999px; object-fit: cover; border: 1px solid #d6d3d1; }
   .brand h1 { margin: 0; font-size: 18px; font-weight: 800; }
   .brand p { margin: 2px 0 0; color: #57534e; font-size: 11px; }
   .doc-title { text-align: right; }
@@ -379,7 +422,8 @@ export function buildPrintableReceiptHtml(
   .summary-row { display: flex; justify-content: space-between; padding: 4px 0; }
   .summary-total { border-top: 2px solid #1c1917; margin-top: 6px; padding-top: 8px; font-size: 14px; font-weight: 800; }
   .note { margin-top: 14px; padding: 10px 12px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; font-size: 11px; }
-  .signs { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; margin-top: 38px; text-align: center; }
+  .footer { margin-top: 18px; text-align: center; color: #57534e; font-size: 11px; }
+  .signs { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; margin-top: 32px; text-align: center; }
   .sign-box { padding-top: 48px; border-bottom: 1px solid #78716c; width: 180px; margin: 0 auto 6px; }
 </style>
 </head>
@@ -389,12 +433,13 @@ export function buildPrintableReceiptHtml(
       ${safeLogo ? `<img src="${safeLogo}" alt="Logo" />` : ''}
       <div>
         <h1>${safeName}</h1>
-        <p>${safeAddr}</p>
+        ${safeAddr ? `<p>${safeAddr}</p>` : ''}
+        ${safePhoneOrCode ? `<p>${safePhoneOrCode}</p>` : ''}
       </div>
     </div>
     <div class="doc-title">
       <h2>FAKTUR TRANSAKSI</h2>
-      <p>${safeId} · ${safeTitle}</p>
+      <p>No.${safeId} · ${safeTitle}</p>
     </div>
   </div>
   <div class="meta">
@@ -405,6 +450,7 @@ export function buildPrintableReceiptHtml(
     </div>
     <div style="text-align:right;">
       <p><strong>Tanggal:</strong> ${safeDate}</p>
+      ${safeCashier ? `<p><strong>Kasir:</strong> ${safeCashier}</p>` : ''}
       <p><strong>Pembayaran:</strong> ${safePayment}</p>
     </div>
   </div>
@@ -421,21 +467,21 @@ export function buildPrintableReceiptHtml(
     <tbody>${itemRows}</tbody>
   </table>
   <div class="summary">
-    <div class="summary-row"><span>Subtotal</span><span>${escapeHtml(formatRupiah(receipt.subtotal))}</span></div>
+    ${receipt.discount > 0 ? `<div class="summary-row"><span>Subtotal</span><span>${escapeHtml(formatRupiah(receipt.subtotal))}</span></div>` : ''}
     ${receipt.discount > 0 ? `<div class="summary-row"><span>Diskon</span><span>-${escapeHtml(formatRupiah(receipt.discount))}</span></div>` : ''}
-    <div class="summary-row summary-total"><span>TOTAL</span><span>${escapeHtml(formatRupiah(receipt.total))}</span></div>
-    ${receipt.cashReceived !== undefined && receipt.cashReceived > 0 ? `
-      <div class="summary-row"><span>Uang Diterima</span><span>${escapeHtml(formatRupiah(receipt.cashReceived))}</span></div>
-      <div class="summary-row"><span>Kembalian</span><span>${escapeHtml(formatRupiah(receipt.change || 0))}</span></div>` : ''}
+    <div class="summary-row summary-total"><span>Total</span><span>${escapeHtml(formatRupiah(receipt.total))}</span></div>
     ${receipt.paidAmount !== undefined ? `
-      <div class="summary-row"><span>Sudah Terbayar</span><span>${escapeHtml(formatRupiah(receipt.paidAmount))}</span></div>
-      <div class="summary-row" style="font-weight:700;color:${remain > 0 ? '#be123c' : '#047857'};"><span>${remain > 0 ? 'Sisa Tagihan' : 'Status'}</span><span>${remain > 0 ? escapeHtml(formatRupiah(remain)) : 'LUNAS'}</span></div>` : ''}
+      <div class="summary-row"><span>Bayar (${safePayment})</span><span>${escapeHtml(formatRupiah(receipt.paidAmount))}</span></div>
+      <div class="summary-row" style="font-weight:700;color:${remain > 0 ? '#be123c' : '#047857'};"><span>${remain > 0 ? 'Sisa Tagihan' : 'Status'}</span><span>${remain > 0 ? escapeHtml(formatRupiah(remain)) : 'LUNAS'}</span></div>` : `
+      <div class="summary-row"><span>Bayar (${safePayment})</span><span>${escapeHtml(formatRupiah(receipt.cashReceived && receipt.cashReceived > 0 ? receipt.cashReceived : receipt.total))}</span></div>
+      <div class="summary-row"><span>Kembali</span><span>${escapeHtml(formatRupiah(receipt.change || 0))}</span></div>`}
   </div>
   ${safeNote ? `<div class="note"><strong>Catatan:</strong> ${safeNote}</div>` : ''}
   <div class="signs">
     <div><div class="sign-box"></div><p>Hormat Kami (${safeName})</p></div>
     <div><div class="sign-box"></div><p>Penerima (${safeCustomer})</p></div>
   </div>
+  ${safeFooter1 || safeFooter2 ? `<div class="footer"><div>${safeFooter1}</div><div>${safeFooter2}</div></div>` : ''}
 </body>
 </html>`;
   }
@@ -447,7 +493,7 @@ export function buildPrintableReceiptHtml(
       <div class="item">
         <div class="item-name">${escapeHtml(it.name)}</div>
         <div class="row">
-          <span>${it.qty} x ${escapeHtml(formatRupiah(it.price))}</span>
+          <span>${it.qty} x ${escapeHtml(formatUnitNumber(it.price))}</span>
           <span>${escapeHtml(formatRupiah(Number(it.price) * Number(it.qty)))}</span>
         </div>
       </div>`
@@ -462,43 +508,42 @@ export function buildPrintableReceiptHtml(
 <style>
   @page { size: ${pageWidth} auto; margin: 3mm; }
   * { box-sizing: border-box; }
-  body { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; width: ${pageWidth}; margin: 0 auto; padding: 6px; color: #000000; font-size: ${format === '58mm' ? '10px' : '11px'}; line-height: 1.38; font-variant-numeric: tabular-nums; }
+  body { font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif; width: ${pageWidth}; margin: 0 auto; padding: 8px 6px; color: #111827; font-size: ${format === '58mm' ? '10px' : '11.5px'}; line-height: 1.45; font-variant-numeric: tabular-nums; }
   .center { text-align: center; }
-  .bold { font-weight: 700; }
-  .hr { border-top: 1px dashed #333; margin: 6px 0; }
-  .row { display: flex; justify-content: space-between; gap: 6px; }
-  .item { margin: 4px 0; }
-  .item-name { font-weight: 600; }
-  img.logo { width: 38px; height: 38px; border-radius: 6px; object-fit: cover; margin: 0 auto 4px; display: block; }
+  .hr { border-top: 1px dashed #6b7280; margin: 8px 0; }
+  .row { display: flex; justify-content: space-between; gap: 8px; }
+  .item { margin: 5px 0; }
+  .item-name { font-weight: 700; color: #111827; }
+  img.logo { width: 54px; height: 54px; border-radius: 9999px; object-fit: cover; margin: 0 auto 6px; display: block; }
+  .store-name { font-size: ${format === '58mm' ? '14px' : '16px'}; font-weight: 600; color: #111827; }
+  .store-sub { font-size: ${format === '58mm' ? '10px' : '11px'}; color: #374151; }
+  .footer { text-align: center; margin-top: 14px; font-size: ${format === '58mm' ? '10px' : '11px'}; color: #111827; }
 </style>
 </head>
 <body>
   <div class="center">
     ${safeLogo ? `<img class="logo" src="${safeLogo}" alt="Logo" />` : ''}
-    <div class="bold" style="font-size:13px;">${safeName}</div>
-    ${safeAddr ? `<div style="font-size:9px;">${safeAddr}</div>` : ''}
+    <div class="store-name">${safeName}</div>
+    ${safeAddr ? `<div class="store-sub">${safeAddr}</div>` : ''}
+    ${safePhoneOrCode ? `<div class="store-sub">${safePhoneOrCode}</div>` : ''}
   </div>
   <div class="hr"></div>
-  <div><strong>${safeTitle}</strong> #${safeId}</div>
-  <div>Tgl: ${safeDate}</div>
-  <div>Pelanggan: ${safeCustomer}${safePhone ? ` (${safePhone})` : ''}</div>
-  ${safeDue ? `<div>Ambil: ${safeDue}</div>` : ''}
-  <div>Bayar: ${safePayment}</div>
+  <div class="row"><span>${escapeHtml(dateStr)}</span><span>${safeCashier}</span></div>
+  <div class="row"><span>${escapeHtml(timeStr)}</span><span>${safeCustomer}</span></div>
+  <div class="row"><span>No.${safeId}</span><span>${safeDue ? `Ambil: ${safeDue}` : safePhone}</span></div>
   <div class="hr"></div>
   ${thermalItems}
   <div class="hr"></div>
-  <div class="row"><span>Subtotal</span><span>${escapeHtml(formatRupiah(receipt.subtotal))}</span></div>
+  ${receipt.discount > 0 ? `<div class="row"><span>Subtotal</span><span>${escapeHtml(formatRupiah(receipt.subtotal))}</span></div>` : ''}
   ${receipt.discount > 0 ? `<div class="row"><span>Diskon</span><span>-${escapeHtml(formatRupiah(receipt.discount))}</span></div>` : ''}
-  <div class="row bold" style="font-size:12px;margin-top:2px;"><span>TOTAL</span><span>${escapeHtml(formatRupiah(receipt.total))}</span></div>
-  ${receipt.cashReceived !== undefined && receipt.cashReceived > 0 ? `
-    <div class="row"><span>Diterima</span><span>${escapeHtml(formatRupiah(receipt.cashReceived))}</span></div>
-    <div class="row"><span>Kembali</span><span>${escapeHtml(formatRupiah(receipt.change || 0))}</span></div>` : ''}
+  <div class="row"><span>Total</span><span>${escapeHtml(formatRupiah(receipt.total))}</span></div>
   ${receipt.paidAmount !== undefined ? `
-    <div class="row"><span>Terbayar</span><span>${escapeHtml(formatRupiah(receipt.paidAmount))}</span></div>
-    <div class="row bold"><span>Sisa</span><span>${escapeHtml(formatRupiah(remain))}</span></div>` : ''}
-  ${safeNote ? `<div class="hr"></div><div>Catatan: ${safeNote}</div>` : ''}
-  <div class="hr"></div>
-  <div class="center" style="font-size:10px;padding-top:2px;">Terima kasih telah berbelanja!</div>
+    <div class="row"><span>Bayar (${safePayment})</span><span>${escapeHtml(formatRupiah(receipt.paidAmount))}</span></div>
+    <div class="row" style="font-weight:700;"><span>Sisa</span><span>${escapeHtml(formatRupiah(remain))}</span></div>` : `
+    <div class="row"><span>Bayar (${safePayment})</span><span>${escapeHtml(formatRupiah(receipt.cashReceived && receipt.cashReceived > 0 ? receipt.cashReceived : receipt.total))}</span></div>
+    <div class="row"><span>Kembali</span><span>${escapeHtml(formatRupiah(receipt.change || 0))}</span></div>`}
+  ${safeNote ? `<div class="hr"></div><div style="font-size:10px;color:#374151;">Catatan: ${safeNote}</div>` : ''}
+  ${safeFooter1 || safeFooter2 ? `<div class="footer">${safeFooter1 ? `<div>${safeFooter1}</div>` : ''}${safeFooter2 ? `<div>${safeFooter2}</div>` : ''}</div>` : ''}
 </body>
 </html>`;
 }
@@ -507,9 +552,10 @@ export function printReceiptDirectIframe(
   receipt: ReceiptData,
   brand: BrandConfig,
   format: ReceiptPaperFormat,
-  logoUrl?: string
+  logoUrl?: string,
+  template?: ReceiptTemplateConfig
 ): void {
-  const html = buildPrintableReceiptHtml(receipt, brand, format, logoUrl);
+  const html = buildPrintableReceiptHtml(receipt, brand, format, logoUrl, template);
   try {
     const iframe = document.createElement('iframe');
     iframe.setAttribute('aria-hidden', 'true');
@@ -553,18 +599,51 @@ export function printReceiptDirectIframe(
   }
 }
 
+function loadImageElement(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    if (!src) {
+      resolve(null);
+      return;
+    }
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
 export async function renderReceiptPngBlob(
   receipt: ReceiptData,
   brand: BrandConfig,
-  format: ReceiptPaperFormat = '80mm'
+  format: ReceiptPaperFormat = '80mm',
+  logoUrl?: string,
+  template?: ReceiptTemplateConfig
 ): Promise<Blob> {
+  const tpl = template || getDefaultReceiptTemplate(brand);
   const isWide = format === 'a4';
-  const width = isWide ? 720 : 440;
-  const padding = isWide ? 36 : 24;
+  const width = isWide ? 720 : 460;
+  const padding = isWide ? 42 : 34;
 
-  // Estimate height dynamically
-  const baseLines = 15 + receipt.items.length * 2 + (receipt.note ? 2 : 0) + (receipt.paidAmount !== undefined ? 2 : 0);
-  const height = Math.max(460, padding * 2 + baseLines * (isWide ? 24 : 22) + 80);
+  const logoImg = tpl.showLogo && logoUrl ? await loadImageElement(logoUrl) : null;
+  const logoSpace = logoImg ? 82 : 0;
+  const extraHeader = (tpl.address || brand.address ? 22 : 0) + (tpl.phoneOrCode ? 22 : 0);
+  const footerSpace =
+    (tpl.footerTitle ? 22 : 0) + (tpl.footerSubtitle ? 22 : 0) + (tpl.footerTitle || tpl.footerSubtitle ? 28 : 0);
+  const noteSpace = receipt.note ? 36 : 0;
+  const discountSpace = receipt.discount > 0 ? 48 : 0;
+  const height = Math.max(
+    540,
+    padding * 2 +
+      28 +
+      logoSpace +
+      extraHeader +
+      225 +
+      receipt.items.length * 46 +
+      discountSpace +
+      noteSpace +
+      footerSpace
+  );
 
   const canvas = document.createElement('canvas');
   const scale = 2;
@@ -574,141 +653,197 @@ export async function renderReceiptPngBlob(
   if (!ctx) throw new Error('Canvas tidak tersedia untuk membuat gambar faktur.');
 
   ctx.scale(scale, scale);
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, width, height);
 
-  let y = padding;
+  // Dark receipt backdrop + crisp white sawtooth paper (matches reference receipt style)
+  if (tpl.sawtoothEdge && !isWide) {
+    ctx.fillStyle = '#09090b';
+    ctx.fillRect(0, 0, width, height);
+
+    const marginX = 14;
+    const topY = 16;
+    const botY = height - 16;
+    const toothW = 12;
+    const toothH = 6;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(marginX, topY);
+    for (let x = marginX; x < width - marginX; x += toothW) {
+      ctx.lineTo(Math.min(width - marginX, x + toothW / 2), topY - toothH);
+      ctx.lineTo(Math.min(width - marginX, x + toothW), topY);
+    }
+    ctx.lineTo(width - marginX, botY);
+    for (let x = width - marginX; x > marginX; x -= toothW) {
+      ctx.lineTo(Math.max(marginX, x - toothW / 2), botY + toothH);
+      ctx.lineTo(Math.max(marginX, x - toothW), botY);
+    }
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  let y = padding + (tpl.sawtoothEdge && !isWide ? 10 : 0);
+  const leftX = padding;
   const rightX = width - padding;
-  const fontMono = '"JetBrains Mono", ui-monospace, monospace';
-  const fontSans = '"Plus Jakarta Sans", system-ui, sans-serif';
+  const fontSans = '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif';
+
+  // Circular Logo
+  if (logoImg) {
+    const size = 64;
+    const cx = width / 2;
+    const cy = y + size / 2;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, size / 2, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(logoImg, cx - size / 2, y, size, size);
+    ctx.restore();
+    y += size + 16;
+  }
 
   // Store Header
-  ctx.fillStyle = '#1c1917';
+  ctx.fillStyle = '#111827';
   ctx.textAlign = 'center';
-  ctx.font = `bold ${isWide ? 22 : 18}px ${fontSans}`;
-  ctx.fillText(brand.name || 'BakeFlow Bakery', width / 2, y + 16);
-  y += 24;
+  ctx.font = `600 ${isWide ? 24 : 21}px ${fontSans}`;
+  ctx.fillText(tpl.storeName || brand.name || 'BakeFlow Bakery', width / 2, y + 16);
+  y += 28;
 
-  if (brand.address) {
-    ctx.fillStyle = '#57534e';
-    ctx.font = `11px ${fontSans}`;
-    ctx.fillText(brand.address.slice(0, 60), width / 2, y + 12);
-    y += 18;
+  if (tpl.address || brand.address) {
+    ctx.fillStyle = '#374151';
+    ctx.font = `400 13px ${fontSans}`;
+    ctx.fillText((tpl.address || brand.address).slice(0, 56), width / 2, y + 12);
+    y += 20;
   }
 
-  y += 8;
-  ctx.strokeStyle = '#d6d3d1';
-  ctx.setLineDash([4, 4]);
-  ctx.beginPath();
-  ctx.moveTo(padding, y);
-  ctx.lineTo(rightX, y);
-  ctx.stroke();
-  ctx.setLineDash([]);
-  y += 18;
+  if (tpl.phoneOrCode) {
+    ctx.fillStyle = '#374151';
+    ctx.font = `400 13px ${fontSans}`;
+    ctx.fillText(tpl.phoneOrCode.slice(0, 44), width / 2, y + 12);
+    y += 20;
+  }
 
-  // Metadata
+  const drawDashed = (lineY: number) => {
+    ctx.strokeStyle = '#6b7280';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(leftX, lineY);
+    ctx.lineTo(rightX, lineY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  };
+
+  y += 12;
+  drawDashed(y);
+  y += 22;
+
+  // Two-column metadata block
+  const { dateStr, timeStr } = formatReceiptDateParts(receipt.date);
+  ctx.fillStyle = '#111827';
+  ctx.font = `400 13px ${fontSans}`;
+
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#a74d23';
-  ctx.font = `bold 13px ${fontMono}`;
-  ctx.fillText(`${receipt.title}  #${receipt.id}`, padding, y);
-  y += 20;
-
-  ctx.fillStyle = '#292524';
-  ctx.font = `12px ${fontMono}`;
-  ctx.fillText(`Tgl      : ${formatDate(receipt.date)}`, padding, y);
-  y += 18;
-  ctx.fillText(
-    `Pelanggan: ${receipt.customer}${receipt.customerPhone ? ` (${receipt.customerPhone})` : ''}`,
-    padding,
-    y
-  );
-  y += 18;
-  if (receipt.dueDate) {
-    ctx.fillText(`Ambil    : ${receipt.dueDate}`, padding, y);
-    y += 18;
+  ctx.fillText(dateStr, leftX, y);
+  ctx.textAlign = 'right';
+  if (tpl.showCashier && tpl.cashierName) {
+    ctx.fillText(tpl.cashierName, rightX, y);
   }
-  ctx.fillText(`Bayar    : ${receipt.payment}`, padding, y);
-  y += 14;
-
-  ctx.strokeStyle = '#d6d3d1';
-  ctx.setLineDash([4, 4]);
-  ctx.beginPath();
-  ctx.moveTo(padding, y);
-  ctx.lineTo(rightX, y);
-  ctx.stroke();
-  ctx.setLineDash([]);
   y += 20;
+
+  ctx.textAlign = 'left';
+  ctx.fillText(timeStr || '-', leftX, y);
+  ctx.textAlign = 'right';
+  ctx.fillText(receipt.customer, rightX, y);
+  y += 20;
+
+  ctx.textAlign = 'left';
+  ctx.fillText(`No.${receipt.id}`, leftX, y);
+  ctx.textAlign = 'right';
+  if (receipt.dueDate) {
+    ctx.fillText(`Ambil: ${receipt.dueDate}`, rightX, y);
+  } else if (receipt.customerPhone) {
+    ctx.fillText(receipt.customerPhone, rightX, y);
+  }
+  y += 16;
+
+  drawDashed(y);
+  y += 22;
 
   // Items
   for (const it of receipt.items) {
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#1c1917';
-    ctx.font = `bold 12px ${fontMono}`;
-    ctx.fillText(it.name, padding, y);
-    y += 16;
+    ctx.fillStyle = '#111827';
+    ctx.font = `700 13.5px ${fontSans}`;
+    ctx.fillText(it.name, leftX, y);
+    y += 19;
 
-    ctx.fillStyle = '#57534e';
-    ctx.font = `12px ${fontMono}`;
-    ctx.fillText(`  ${it.qty} x ${formatRupiah(it.price)}`, padding, y);
+    ctx.fillStyle = '#1f2937';
+    ctx.font = `400 13px ${fontSans}`;
+    ctx.fillText(`${it.qty} x ${formatUnitNumber(it.price)}`, leftX, y);
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#1c1917';
     ctx.fillText(formatRupiah(Number(it.price) * Number(it.qty)), rightX, y);
-    y += 20;
+    y += 24;
   }
 
-  ctx.strokeStyle = '#d6d3d1';
-  ctx.setLineDash([4, 4]);
-  ctx.beginPath();
-  ctx.moveTo(padding, y);
-  ctx.lineTo(rightX, y);
-  ctx.stroke();
-  ctx.setLineDash([]);
-  y += 20;
+  y -= 4;
+  drawDashed(y);
+  y += 22;
 
-  const drawRow = (label: string, val: string, bold = false, color = '#1c1917') => {
-    ctx.font = `${bold ? 'bold 14px' : '12px'} ${fontMono}`;
+  const drawRow = (label: string, val: string, bold = false, color = '#111827') => {
+    ctx.font = `${bold ? '700' : '400'} 13.5px ${fontSans}`;
     ctx.fillStyle = color;
     ctx.textAlign = 'left';
-    ctx.fillText(label, padding, y);
+    ctx.fillText(label, leftX, y);
     ctx.textAlign = 'right';
     ctx.fillText(val, rightX, y);
-    y += bold ? 22 : 18;
+    y += 22;
   };
 
-  drawRow('Subtotal', formatRupiah(receipt.subtotal));
   if (receipt.discount > 0) {
+    drawRow('Subtotal', formatRupiah(receipt.subtotal));
     drawRow('Diskon', `-${formatRupiah(receipt.discount)}`);
   }
-  drawRow('TOTAL', formatRupiah(receipt.total), true);
-  if (receipt.cashReceived !== undefined && receipt.cashReceived > 0) {
-    drawRow('Diterima', formatRupiah(receipt.cashReceived));
-    drawRow('Kembalian', formatRupiah(receipt.change || 0));
-  }
+  drawRow('Total', formatRupiah(receipt.total));
+
   if (receipt.paidAmount !== undefined) {
     const remain = Math.max(0, Number(receipt.total) - Number(receipt.paidAmount));
-    drawRow('Terbayar', formatRupiah(receipt.paidAmount));
+    drawRow(`Bayar (${receipt.payment})`, formatRupiah(receipt.paidAmount));
     drawRow(
-      remain > 0 ? 'Sisa Tagihan' : 'Status',
-      remain > 0 ? formatRupiah(remain) : 'LUNAS',
-      true,
+      'Sisa',
+      formatRupiah(remain),
+      remain > 0,
       remain > 0 ? '#be123c' : '#047857'
     );
+  } else {
+    const paidVal =
+      receipt.cashReceived && receipt.cashReceived > 0 ? receipt.cashReceived : receipt.total;
+    drawRow(`Bayar (${receipt.payment})`, formatRupiah(paidVal));
+    drawRow('Kembali', formatRupiah(receipt.change || 0));
   }
 
   if (receipt.note) {
     y += 4;
     ctx.textAlign = 'left';
     ctx.fillStyle = '#92400e';
-    ctx.font = `11px ${fontSans}`;
-    ctx.fillText(`Catatan: ${receipt.note}`, padding, y);
-    y += 18;
+    ctx.font = `400 11.5px ${fontSans}`;
+    ctx.fillText(`Catatan: ${receipt.note}`, leftX, y);
+    y += 20;
   }
 
-  y += 12;
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#78716c';
-  ctx.font = `11px ${fontSans}`;
-  ctx.fillText('Terima kasih telah berbelanja!', width / 2, y);
+  if (tpl.footerTitle || tpl.footerSubtitle) {
+    y += 16;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#111827';
+    ctx.font = `400 13px ${fontSans}`;
+    if (tpl.footerTitle) {
+      ctx.fillText(tpl.footerTitle, width / 2, y);
+      y += 20;
+    }
+    if (tpl.footerSubtitle) {
+      ctx.fillText(tpl.footerSubtitle, width / 2, y);
+    }
+  }
 
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((blob) => {
