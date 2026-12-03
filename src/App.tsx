@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ToastContainer } from './components/common/ToastContainer';
 import { Header } from './components/layout/Header';
-import { MobileBottomNav, MobileQuickStrip } from './components/layout/MobileNav';
+import { MobileBottomNav } from './components/layout/MobileNav';
 import { Sidebar } from './components/layout/Sidebar';
 import { AssetModal } from './components/modals/AssetModal';
 import { BOMModal } from './components/modals/BOMModal';
@@ -208,6 +208,10 @@ export default function App() {
     document.title = `${state.brand.name} — ERP Bakery & POS`;
   }, [state.brand.name]);
 
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [activeTab]);
+
   const syncWithGoogleSheets = useCallback(
     async (mode: 'push' | 'pull', silent = false, overrideState?: AppState) => {
       const targetUrl = localStorage.getItem(GAS_URL_KEY) || gasUrl;
@@ -395,6 +399,11 @@ export default function App() {
       subtotal: res.sale.subtotal,
       discount: res.sale.discount,
       total: res.sale.total,
+      cashReceived: params.payment === 'Tunai' ? params.cashReceived : undefined,
+      change:
+        params.payment === 'Tunai' && params.cashReceived > 0
+          ? Math.max(0, params.cashReceived - res.sale.total)
+          : undefined,
     });
     notify(`Transaksi ${res.sale.id} berhasil!`, 'success');
     return true;
@@ -491,7 +500,7 @@ export default function App() {
   const handleExecuteProduction = (params: {
     productId: string;
     qty: number;
-    poId: string;
+    poIds: string[];
     note: string;
     autoUpdatePOStatus: boolean;
   }): boolean => {
@@ -735,14 +744,7 @@ export default function App() {
             onOpenPOModal={() => setPOModalOpen(true)}
           />
 
-          <MobileQuickStrip
-            activeTab={activeTab}
-            onSelectTab={setActiveTab}
-            onOpenBrandModal={() => setBrandModalOpen(true)}
-            isMobileMode={isMobileMode}
-          />
-
-          <main className="flex-1 p-3.5 sm:p-6 space-y-5 max-w-7xl w-full mx-auto">
+          <main className="flex-1 p-3 sm:p-6 space-y-3.5 sm:space-y-5 max-w-7xl w-full mx-auto">
             {activeTab === 'dashboard' && (
               <DashboardView
                 state={state}
@@ -755,11 +757,25 @@ export default function App() {
             {activeTab === 'pos' && (
               <POSView
                 products={state.products}
+                sales={state.sales}
                 cart={cart}
                 isMobileMode={isMobileMode}
                 onAddToCart={handleAddToCart}
                 onUpdateCartQty={handleUpdateCartQty}
                 onClearCart={() => setCart([])}
+                onPrintSale={(s) =>
+                  setReceipt({
+                    title: 'FAKTUR PENJUALAN',
+                    id: s.id,
+                    date: s.date,
+                    customer: s.customer,
+                    payment: s.payment,
+                    items: s.items,
+                    subtotal: s.subtotal,
+                    discount: s.discount,
+                    total: s.total,
+                  })
+                }
                 onCheckout={handleCheckoutPOS}
               />
             )}
@@ -772,10 +788,13 @@ export default function App() {
                 onUpdateStatus={handleUpdatePOStatus}
                 onPrintPO={(po) =>
                   setReceipt({
-                    title: 'NOTA PRE-ORDER',
+                    title: 'FAKTUR PRE-ORDER',
                     id: po.id,
                     date: po.orderDate,
-                    customer: `${po.customer} (Ambil: ${po.dueDate})`,
+                    customer: po.customer,
+                    customerPhone: po.phone,
+                    dueDate: po.dueDate,
+                    note: po.note,
                     payment: po.paidAmount >= po.total ? 'LUNAS' : 'DP / CICILAN',
                     items: po.items,
                     subtotal: po.subtotal,
@@ -793,6 +812,23 @@ export default function App() {
                 preorders={state.preorders}
                 isMobileMode={isMobileMode}
                 onOpenPayPO={(po) => setPayingPO(po)}
+                onPrintPO={(po) =>
+                  setReceipt({
+                    title: 'FAKTUR PRE-ORDER',
+                    id: po.id,
+                    date: po.orderDate,
+                    customer: po.customer,
+                    customerPhone: po.phone,
+                    dueDate: po.dueDate,
+                    note: po.note,
+                    payment: po.paidAmount >= po.total ? 'LUNAS' : 'DP / CICILAN',
+                    items: po.items,
+                    subtotal: po.subtotal,
+                    discount: po.discount,
+                    total: po.total,
+                    paidAmount: po.paidAmount,
+                  })
+                }
               />
             )}
 
@@ -814,6 +850,7 @@ export default function App() {
             {activeTab === 'products' && (
               <ProductsView
                 products={state.products}
+                isMobileMode={isMobileMode}
                 onOpenProductModal={(prod) => {
                   setEditingProduct(prod || null);
                   setProductModalOpen(true);
@@ -827,6 +864,7 @@ export default function App() {
               <IngredientsView
                 ingredients={state.ingredients}
                 purchases={state.purchases}
+                isMobileMode={isMobileMode}
                 onOpenNewIngredient={() => setIngredientModalOpen(true)}
                 onOpenPurchaseNota={(ingId) => {
                   setPreselectIngId(ingId || null);
@@ -903,7 +941,10 @@ export default function App() {
 
         <MobileBottomNav
           activeTab={activeTab}
+          unpaidCount={unpaidPOCount}
+          hasGasUrl={Boolean(gasUrl)}
           onSelectTab={setActiveTab}
+          onOpenBrandModal={() => setBrandModalOpen(true)}
           isMobileMode={isMobileMode}
         />
       </div>
@@ -987,6 +1028,7 @@ export default function App() {
         receipt={receipt}
         brand={state.brand}
         onClose={() => setReceipt(null)}
+        onNotify={notify}
       />
 
       <ConfirmModal

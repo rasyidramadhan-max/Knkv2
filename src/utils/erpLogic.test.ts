@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AppState } from '../types/erp';
 import {
+  aggregateMultiplePOItems,
   applyPOPayment,
   applyPurchaseNota,
   buildAssetsCSV,
@@ -13,6 +14,7 @@ import {
   computeAssetMetrics,
   computeDashboardMetrics,
   executeProductionBatch,
+  parsePOIds,
   rollbackProductionBatch,
 } from './erpLogic';
 
@@ -241,4 +243,91 @@ test('computeDashboardMetrics, computeAssetMetrics, and CSV builders return expe
 
   assert.ok(buildCashflowCSV(state.cashflow).includes('DP Pre-Order'));
   assert.ok(buildAssetsCSV(state.assets).includes('Oven Deck'));
+});
+
+test('aggregateMultiplePOItems sums bread needs across multiple POs and tracks multi-PO batch completion', () => {
+  const base = createFixtureState();
+  const state: AppState = {
+    ...base,
+    products: [
+      ...base.products,
+      {
+        id: 'PRD-02',
+        image: '',
+        name: 'Sourdough Loaf',
+        category: 'Roti',
+        cost: 15000,
+        price: 38000,
+        stock: 4,
+        bom: [{ ingredientId: 'BHN-01', qty: 0.2 }],
+      },
+    ],
+    ingredients: [
+      { id: 'BHN-01', name: 'Tepung', unit: 'kg', stock: 20, minStock: 2, costPerUnit: 15000 },
+      { id: 'BHN-02', name: 'Butter', unit: 'kg', stock: 5, minStock: 1, costPerUnit: 160000 },
+    ],
+    preorders: [
+      ...base.preorders,
+      {
+        id: 'PO-102',
+        orderDate: '2026-12-01T09:00:00.000Z',
+        dueDate: '2026-12-03',
+        customer: 'Pak Budi',
+        phone: '0819999',
+        status: 'Menunggu',
+        subtotal: 272000,
+        discount: 0,
+        total: 272000,
+        paidAmount: 272000,
+        note: '',
+        items: [
+          { id: 'PRD-01', name: 'Butter Croissant', price: 24000, qty: 5 },
+          { id: 'PRD-02', name: 'Sourdough Loaf', price: 38000, qty: 4 },
+        ],
+        payments: [],
+      },
+    ],
+  };
+
+  const initialSummary = aggregateMultiplePOItems(
+    state.preorders,
+    state.productions,
+    state.products,
+    state.preorders
+  );
+  assert.equal(initialSummary.totalOrderedPcs, 19); // 10+5 croissant + 4 sourdough
+  assert.equal(initialSummary.totalRemainPcs, 19);
+  assert.equal(initialSummary.items.length, 2);
+  assert.equal(initialSummary.items[0].productId, 'PRD-01');
+  assert.equal(initialSummary.items[0].totalOrdered, 15);
+  assert.equal(initialSummary.items[0].remainQty, 15);
+  assert.equal(initialSummary.items[0].poBreakdown.length, 2);
+
+  // Produce 15 Butter Croissant linked to BOTH POs
+  const batchRes = executeProductionBatch(state, {
+    productId: 'PRD-01',
+    qty: 15,
+    poIds: ['PO-101', 'PO-102'],
+    autoUpdatePOStatus: true,
+    batchId: 'BCH-MULTI',
+  });
+  assert.equal(batchRes.ok, true);
+  if (!batchRes.ok) return;
+
+  assert.deepEqual(parsePOIds(batchRes.batch.poId), ['PO-101', 'PO-102']);
+  assert.equal(batchRes.nextState.preorders[0].status, 'Diproses');
+  assert.equal(batchRes.nextState.preorders[1].status, 'Diproses');
+
+  const afterSummary = aggregateMultiplePOItems(
+    batchRes.nextState.preorders,
+    batchRes.nextState.productions,
+    batchRes.nextState.products,
+    batchRes.nextState.preorders
+  );
+  const croissantNeed = afterSummary.items.find((i) => i.productId === 'PRD-01');
+  const sourdoughNeed = afterSummary.items.find((i) => i.productId === 'PRD-02');
+  assert.equal(croissantNeed?.remainQty, 0);
+  assert.equal(sourdoughNeed?.remainQty, 4);
+  assert.equal(afterSummary.totalRemainPcs, 4);
+  assert.deepEqual(afterSummary.readyPOIds, ['PO-101']);
 });

@@ -51,10 +51,13 @@
     position: fixed;
     left: 0;
     top: 0;
-    width: 80mm;
+    width: 100%;
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
     padding: 8px;
-    background: #ffffff;
-    color: #000000;
+    background: #ffffff !important;
+    color: #000000 !important;
   }
   .no-print {
     display: none !important;

@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { Ingredient, PreOrder, Product, ProductionBatch } from '../../types/erp';
 import {
+  aggregateMultiplePOItems,
   calculateBOMCost,
   getPOProductionProgress,
   previewProductionMaterials,
@@ -16,7 +17,7 @@ interface ProductionViewProps {
   onExecuteProduction: (params: {
     productId: string;
     qty: number;
-    poId: string;
+    poIds: string[];
     note: string;
     autoUpdatePOStatus: boolean;
   }) => boolean;
@@ -38,39 +39,99 @@ export const ProductionView: React.FC<ProductionViewProps> = ({
   onOpenBOMModal,
   onNotify,
 }) => {
-  const [selectedPoId, setSelectedPoId] = useState('');
+  const [selectedPoIds, setSelectedPoIds] = useState<string[]>([]);
   const [selectedProductId, setSelectedProductId] = useState(products[0]?.id || '');
   const [qty, setQty] = useState('10');
   const [note, setNote] = useState('');
   const [autoUpdatePOStatus, setAutoUpdatePOStatus] = useState(true);
 
-  const activePOs = preorders.filter((p) => ['Menunggu', 'Diproses'].includes(p.status));
+  const activePOs = useMemo(
+    () => preorders.filter((p) => ['Menunggu', 'Diproses'].includes(p.status)),
+    [preorders]
+  );
 
   useEffect(() => {
     if (!products.some((p) => p.id === selectedProductId) && products[0]) {
       setSelectedProductId(products[0].id);
     }
-    if (selectedPoId && !activePOs.some((po) => po.id === selectedPoId)) {
-      setSelectedPoId('');
-    }
-  }, [products, selectedProductId, activePOs, selectedPoId]);
+  }, [products, selectedProductId]);
 
-  const selectedPO = activePOs.find((p) => p.id === selectedPoId);
+  useEffect(() => {
+    setSelectedPoIds((prev) => {
+      const valid = prev.filter((id) => activePOs.some((po) => po.id === id));
+      return valid.length === prev.length ? prev : valid;
+    });
+  }, [activePOs]);
+
+  const selectedPOs = useMemo(
+    () => activePOs.filter((po) => selectedPoIds.includes(po.id)),
+    [activePOs, selectedPoIds]
+  );
+
+  const multiSummary = useMemo(
+    () => aggregateMultiplePOItems(selectedPOs, productions, products, preorders),
+    [selectedPOs, productions, products, preorders]
+  );
+
   const selectedProduct = products.find((p) => p.id === selectedProductId);
   const numericQty = Math.max(1, Number(qty) || 1);
   const preview = previewProductionMaterials(selectedProduct, numericQty, ingredients);
 
-  const handlePickPOItem = (po: PreOrder, productId: string, itemQty: number) => {
+  // Attribute batch to the selected POs that ordered the current product (or all selected POs if manual)
+  const linkedPOIdsForBatch = useMemo(() => {
+    if (selectedPOs.length === 0) return [];
+    const matching = selectedPOs
+      .filter((po) => po.items.some((it) => it.id === selectedProductId))
+      .map((po) => po.id);
+    return matching.length > 0 ? matching : selectedPoIds;
+  }, [selectedPOs, selectedPoIds, selectedProductId]);
+
+  const togglePoSelection = (poId: string) => {
+    setSelectedPoIds((prev) =>
+      prev.includes(poId) ? prev.filter((id) => id !== poId) : [...prev, poId]
+    );
+  };
+
+  const handlePickAggregatedItem = (
+    productId: string,
+    targetQty: number,
+    poIdsForItem: string[]
+  ) => {
     const prod = products.find((p) => p.id === productId);
     if (!prod) {
       onNotify('Produk pada PO tidak ditemukan di katalog.', 'error');
       return;
     }
-    setSelectedPoId(po.id);
+    const safeQty = Math.max(1, targetQty);
+    setSelectedProductId(productId);
+    setQty(String(safeQty));
+    setNote(`Produksi ${poIdsForItem.join(', ')}`);
+    onNotify(`Form diisi: ${safeQty} pcs ${prod.name} (${poIdsForItem.join(', ')}).`, 'info');
+    document.getElementById('prod-run-form-fields')?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'nearest',
+    });
+  };
+
+  const handlePickSinglePOItem = (po: PreOrder, productId: string, itemQty: number) => {
+    const prod = products.find((p) => p.id === productId);
+    if (!prod) {
+      onNotify('Produk pada PO tidak ditemukan di katalog.', 'error');
+      return;
+    }
+    setSelectedPoIds((prev) => (prev.includes(po.id) ? prev : [...prev, po.id]));
     setSelectedProductId(productId);
     setQty(String(itemQty));
     setNote(`Produksi PO ${po.id} (${po.customer})`);
     onNotify(`Form diisi: ${itemQty} pcs ${prod.name} untuk ${po.id}.`, 'info');
+    document.getElementById('prod-run-form-fields')?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'nearest',
+    });
+  };
+
+  const handleMarkReadyPOs = (poIds: string[]) => {
+    poIds.forEach((id) => onMarkPOReady(id));
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -78,7 +139,7 @@ export const ProductionView: React.FC<ProductionViewProps> = ({
     const ok = onExecuteProduction({
       productId: selectedProductId,
       qty: numericQty,
-      poId: selectedPoId,
+      poIds: linkedPOIdsForBatch,
       note,
       autoUpdatePOStatus,
     });
@@ -88,149 +149,247 @@ export const ProductionView: React.FC<ProductionViewProps> = ({
   };
 
   return (
-    <div className="space-y-5">
-      <div className={`grid gap-5 ${isMobileMode ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-12'}`}>
-        {/* Left: Batch Execution Form */}
+    <div className="space-y-4 sm:space-y-5">
+      <div className={`grid gap-4 sm:gap-5 ${isMobileMode ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-12'}`}>
+        {/* Left: Multi-PO Selector + Recap + Batch Execution Form */}
         <div
           className={`${
             isMobileMode ? '' : 'lg:col-span-7'
-          } bg-white rounded-2xl border border-stone-200/80 p-5 space-y-4`}
+          } bg-white rounded-2xl border border-stone-200/80 p-4 sm:p-5 space-y-4`}
         >
           <div>
-            <h3 className="font-bold text-stone-900 text-base">Jalankan Batch Produksi (BOM)</h3>
-            <p className="text-xs text-stone-500">
-              Pilih Pre-Order (PO) atau produksi etalase. Stok bahan baku otomatis terpotong dan
-              stok produk bertambah.
+            <h3 className="font-bold text-stone-900 text-sm sm:text-base">
+              Jalankan Batch Produksi (BOM)
+            </h3>
+            <p className="text-[11px] sm:text-xs text-stone-500">
+              Pilih satu atau beberapa PO untuk melihat total pcs roti yang harus dibuat, atau buat
+              stok etalase.
             </p>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="p-3.5 rounded-xl bg-bakery-50/80 border border-bakery-200 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor="prod-run-po"
-                  className="block text-xs font-bold text-bakery-900"
-                >
-                  Tautkan ke Pre-Order (PO) — Opsional
-                </label>
-                <span className="text-[11px] font-semibold text-bakery-700">
-                  Auto-isi item PO
-                </span>
+            {/* Multi-PO Picker */}
+            <div className="p-3 sm:p-3.5 rounded-xl bg-bakery-50/80 border border-bakery-200 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold text-bakery-900">
+                    Pilih Pre-Order (PO) — Bisa Multi-Pilih
+                  </p>
+                  <p className="text-[11px] text-bakery-700">
+                    {selectedPoIds.length > 0
+                      ? `${selectedPoIds.length} PO dipilih · Rekap kebutuhan di bawah`
+                      : 'Belum ada PO dipilih (mode stok etalase)'}
+                  </p>
+                </div>
+                {activePOs.length > 0 && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPoIds(activePOs.map((po) => po.id))}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-bakery-200 text-bakery-800 hover:bg-bakery-100 text-[11px] font-semibold"
+                    >
+                      Pilih Semua ({activePOs.length})
+                    </button>
+                    {selectedPoIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPoIds([])}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-stone-200 text-stone-600 hover:bg-stone-100 text-[11px] font-semibold"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
-              <select
-                id="prod-run-po"
-                value={selectedPoId}
-                onChange={(e) => setSelectedPoId(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-bakery-200 bg-white text-xs font-medium focus:outline-none focus:ring-2 focus:ring-bakery-500"
-              >
-                <option value="">-- Produksi Stok Etalase (Tanpa PO) --</option>
-                {activePOs.map((po) => (
-                  <option key={po.id} value={po.id}>
-                    {po.id} — {po.customer} (Ambil: {po.dueDate} · {po.status})
-                  </option>
-                ))}
-              </select>
-
-              {selectedPO && (
-                <div className="bg-white rounded-xl border border-bakery-200 p-3 space-y-2">
-                  <div className="flex items-center justify-between gap-2 text-[11px] border-b border-stone-100 pb-1.5">
-                    <span className="font-bold text-stone-800 truncate">
-                      {selectedPO.id} · {selectedPO.customer}
-                    </span>
-                    <span className="text-bakery-700 font-semibold shrink-0">
-                      Ambil: {selectedPO.dueDate}
-                    </span>
-                  </div>
-
-                  {selectedPO.note && (
-                    <p className="text-[11px] text-amber-800 bg-amber-50 px-2.5 py-1 rounded-lg">
-                      Catatan: {selectedPO.note}
-                    </p>
-                  )}
-
-                  {(() => {
+              {activePOs.length === 0 ? (
+                <p className="bg-white rounded-xl border border-bakery-200/70 px-3 py-2.5 text-[11px] text-stone-500">
+                  Tidak ada Pre-Order aktif. Anda tetap bisa menjalankan produksi untuk stok etalase.
+                </p>
+              ) : (
+                <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                  {activePOs.map((po) => {
+                    const checked = selectedPoIds.includes(po.id);
                     const { producedByProduct, allDone } = getPOProductionProgress(
-                      selectedPO,
-                      productions
+                      po,
+                      productions,
+                      preorders
+                    );
+                    const totalPcs = po.items.reduce((s, it) => s + Number(it.qty), 0);
+                    const remainPcs = po.items.reduce(
+                      (s, it) => s + Math.max(0, Number(it.qty) - (producedByProduct[it.id] || 0)),
+                      0
                     );
                     return (
-                      <>
-                        <div className="space-y-1.5">
-                          {selectedPO.items.map((it) => {
-                            const prodObj = products.find((p) => p.id === it.id);
-                            const fallback = getProductFallbackImage(
-                              it.name,
-                              prodObj?.category
-                            );
-                            const doneQty = producedByProduct[it.id] || 0;
-                            const remainQty = Math.max(0, Number(it.qty) - doneQty);
-                            return (
-                              <div
-                                key={it.id}
-                                className="flex items-center justify-between gap-2 text-xs bg-stone-50 rounded-lg px-2.5 py-1.5"
-                              >
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <img
-                                    src={prodObj?.image || fallback}
-                                    onError={(e) => {
-                                      e.currentTarget.src = fallback;
-                                    }}
-                                    referrerPolicy="no-referrer"
-                                    alt={it.name}
-                                    className="w-8 h-8 rounded-lg object-cover border border-stone-200 shrink-0"
-                                  />
-                                  <div className="min-w-0">
-                                    <p className="font-semibold text-stone-800 truncate">
-                                      {it.name}
-                                    </p>
-                                    <p
-                                      className={`text-[10px] tabular-nums ${
-                                        remainQty === 0
-                                          ? 'text-emerald-700 font-bold'
-                                          : 'text-stone-500'
-                                      }`}
-                                    >
-                                      Pesanan: {it.qty} · Jadi: {doneQty}{' '}
-                                      {remainQty === 0 ? '· Selesai' : `(Sisa: ${remainQty})`}
-                                    </p>
-                                  </div>
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handlePickPOItem(
-                                      selectedPO,
-                                      it.id,
-                                      remainQty > 0 ? remainQty : it.qty
-                                    )
-                                  }
-                                  className="px-2.5 py-1 rounded-lg bg-bakery-600 hover:bg-bakery-700 text-white text-[11px] font-semibold shrink-0"
-                                >
-                                  Pilih Buat
-                                </button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                        {allDone && selectedPO.status !== 'Siap Diambil' && (
-                          <div className="pt-1 flex justify-end">
-                            <button
-                              type="button"
-                              onClick={() => onMarkPOReady(selectedPO.id)}
-                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
-                            >
-                              Tandai PO Siap Diambil
-                            </button>
+                      <label
+                        key={po.id}
+                        className={`flex items-center justify-between gap-2.5 p-2.5 rounded-xl border cursor-pointer transition ${
+                          checked
+                            ? 'bg-white border-bakery-500 ring-1 ring-bakery-400/50 shadow-xs'
+                            : 'bg-white/80 border-bakery-200/70 hover:bg-white'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => togglePoSelection(po.id)}
+                            aria-label={`Pilih ${po.id} ${po.customer}`}
+                            className="w-4 h-4 rounded text-bakery-600 focus:ring-bakery-500 shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-stone-900 truncate">
+                              {po.id} · {po.customer}
+                            </p>
+                            <p className="text-[11px] text-stone-500 truncate">
+                              Ambil: {po.dueDate} · {po.status} · {po.items.length} jenis ({totalPcs} pcs)
+                            </p>
                           </div>
-                        )}
-                      </>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 tabular-nums ${
+                            allDone
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-amber-50 text-amber-800 border border-amber-200'
+                          }`}
+                        >
+                          {allDone ? 'Siap' : `Sisa ${remainPcs} pcs`}
+                        </span>
+                      </label>
                     );
-                  })()}
+                  })}
                 </div>
               )}
 
-              {selectedPO && (
+              {/* Aggregated Bread Needs Across Selected POs */}
+              {selectedPOs.length > 0 && (
+                <div className="bg-white rounded-xl border border-bakery-300 p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-2">
+                    <div>
+                      <p className="text-xs font-bold text-stone-900">
+                        Rekap Kebutuhan Roti ({selectedPOs.length} PO Terpilih)
+                      </p>
+                      <p className="text-[11px] text-stone-500">
+                        Klik tombol &quot;Buat&quot; untuk mengisi jumlah produksi gabungan ke form
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Summary Strip */}
+                  <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                    <div className="bg-stone-50 rounded-lg py-1.5 px-2 border border-stone-200/70">
+                      <p className="text-[10px] text-stone-500 font-semibold">Total Order</p>
+                      <p className="text-xs sm:text-sm font-extrabold text-stone-900">
+                        {multiSummary.totalOrderedPcs} pcs
+                      </p>
+                    </div>
+                    <div className="bg-emerald-50/70 rounded-lg py-1.5 px-2 border border-emerald-200/70">
+                      <p className="text-[10px] text-emerald-700 font-semibold">Sudah Jadi</p>
+                      <p className="text-xs sm:text-sm font-extrabold text-emerald-700">
+                        {multiSummary.totalProducedPcs} pcs
+                      </p>
+                    </div>
+                    <div className="bg-bakery-50 rounded-lg py-1.5 px-2 border border-bakery-300">
+                      <p className="text-[10px] text-bakery-800 font-semibold">Butuh Bikin</p>
+                      <p className="text-xs sm:text-sm font-extrabold text-bakery-700">
+                        {multiSummary.totalRemainPcs} pcs
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Aggregated Product Lines */}
+                  <div className="space-y-1.5">
+                    {multiSummary.items.map((item) => {
+                      const prodObj = products.find((p) => p.id === item.productId);
+                      const fallback = getProductFallbackImage(item.name, prodObj?.category);
+                      const needToBake = item.remainQty > 0;
+                      const poIdsForItem = item.poBreakdown.map((b) => b.poId);
+                      return (
+                        <div
+                          key={item.productId}
+                          className="flex items-center justify-between gap-2 bg-stone-50 rounded-xl px-2.5 py-2 border border-stone-200/70"
+                        >
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <img
+                              src={prodObj?.image || fallback}
+                              onError={(e) => {
+                                e.currentTarget.src = fallback;
+                              }}
+                              referrerPolicy="no-referrer"
+                              alt={item.name}
+                              className="w-9 h-9 rounded-lg object-cover border border-stone-200 shrink-0 mt-0.5"
+                            />
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-stone-900 truncate">
+                                {item.name}
+                              </p>
+                              <p className="text-[11px] tabular-nums text-stone-600 flex flex-wrap items-center gap-x-1">
+                                <span className="whitespace-nowrap">
+                                  Order: <strong>{item.totalOrdered}</strong>
+                                </span>
+                                <span className="text-stone-300">&middot;</span>
+                                <span className="whitespace-nowrap">
+                                  Jadi: <strong>{item.totalProduced}</strong>
+                                </span>
+                                <span className="text-stone-300">&middot;</span>
+                                <span
+                                  className={`font-bold whitespace-nowrap ${
+                                    needToBake ? 'text-bakery-700' : 'text-emerald-700'
+                                  }`}
+                                >
+                                  {needToBake ? `Butuh ${item.remainQty} pcs` : 'Selesai'}
+                                </span>
+                              </p>
+                              <p className="text-[10px] text-stone-500 truncate">
+                                Stok etalase: {item.currentStock} pcs ·{' '}
+                                {item.poBreakdown
+                                  .map((b) => `${b.poId} (${b.orderedQty})`)
+                                  .join(', ')}
+                              </p>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handlePickAggregatedItem(
+                                item.productId,
+                                needToBake ? item.remainQty : item.totalOrdered,
+                                poIdsForItem
+                              )
+                            }
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold shrink-0 tabular-nums transition ${
+                              needToBake
+                                ? 'bg-bakery-600 hover:bg-bakery-700 text-white'
+                                : 'bg-stone-200 hover:bg-stone-300 text-stone-700'
+                            }`}
+                          >
+                            {needToBake ? `Buat ${item.remainQty}` : 'Buat Lagi'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {multiSummary.readyPOIds.length > 0 && (
+                    <div className="pt-1 flex items-center justify-between gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                      <span className="text-[11px] font-semibold text-emerald-800">
+                        {multiSummary.readyPOIds.join(', ')} sudah selesai dibuat semua.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleMarkReadyPOs(multiSummary.readyPOIds)}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shrink-0"
+                      >
+                        Tandai Siap Diambil
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {selectedPOs.length > 0 && (
                 <label className="flex items-center gap-2 text-[11px] font-semibold text-bakery-900 cursor-pointer pt-0.5">
                   <input
                     type="checkbox"
@@ -238,12 +397,13 @@ export const ProductionView: React.FC<ProductionViewProps> = ({
                     onChange={(e) => setAutoUpdatePOStatus(e.target.checked)}
                     className="rounded text-bakery-600 focus:ring-bakery-500"
                   />
-                  Otomatis ubah status PO menjadi &quot;Diproses&quot; setelah produksi dijalankan
+                  Otomatis ubah status PO terpilih menjadi &quot;Diproses&quot; setelah produksi
+                  dijalankan
                 </label>
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <div id="prod-run-form-fields" className="grid grid-cols-1 sm:grid-cols-12 gap-3">
               <div className="sm:col-span-8">
                 <label
                   htmlFor="prod-run-product"
@@ -300,7 +460,7 @@ export const ProductionView: React.FC<ProductionViewProps> = ({
                 type="text"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="Misal: Shift Pagi / Pesanan PO Ibu Melati"
+                placeholder="Misal: Shift Pagi / Gabungan PO-202601 & PO-202602"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-stone-200 text-xs focus:outline-none focus:ring-2 focus:ring-bakery-500"
               />
             </div>
@@ -338,42 +498,60 @@ export const ProductionView: React.FC<ProductionViewProps> = ({
               </div>
             </div>
 
-            <button
-              type="submit"
-              disabled={!preview.enough || !selectedProduct}
-              className={`w-full py-3 rounded-xl font-bold text-sm transition ${
-                preview.enough && selectedProduct
-                  ? 'bg-bakery-600 hover:bg-bakery-700 text-white shadow-sm'
-                  : 'bg-stone-300 text-stone-500 cursor-not-allowed'
-              }`}
-            >
-              Eksekusi Produksi (Potong Bahan & Tambah Stok)
-            </button>
+            <div className="space-y-2">
+              <p className="text-[11px] text-stone-500">
+                Target batch:{' '}
+                <strong className="text-stone-800">
+                  {linkedPOIdsForBatch.length > 0
+                    ? `Ditautkan ke ${linkedPOIdsForBatch.join(', ')}`
+                    : 'Stok Etalase (Tanpa PO)'}
+                </strong>
+              </p>
+              <button
+                type="submit"
+                disabled={!preview.enough || !selectedProduct}
+                className={`w-full py-3 rounded-xl font-bold text-sm transition ${
+                  preview.enough && selectedProduct
+                    ? 'bg-bakery-600 hover:bg-bakery-700 text-white shadow-sm'
+                    : 'bg-stone-300 text-stone-500 cursor-not-allowed'
+                }`}
+              >
+                Eksekusi Produksi (Potong Bahan & Tambah Stok)
+              </button>
+            </div>
           </form>
         </div>
 
         {/* Right: Active POs & BOM Overview */}
-        <div className={`${isMobileMode ? '' : 'lg:col-span-5'} space-y-5`}>
+        <div className={`${isMobileMode ? '' : 'lg:col-span-5'} space-y-4 sm:space-y-5`}>
           <div className="bg-white rounded-2xl border border-stone-200/80 overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-stone-100 flex items-center justify-between">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-stone-100 flex items-center justify-between">
               <div>
                 <h3 className="font-bold text-stone-900 text-sm">List Pre-Order (PO) Aktif</h3>
-                <p className="text-[11px] text-stone-500">Klik item PO untuk langsung diproduksi</p>
+                <p className="text-[11px] text-stone-500">
+                  Centang beberapa PO untuk digabung ke rekap produksi
+                </p>
               </div>
               <span className="text-xs font-bold text-bakery-800 tabular-nums">
                 {activePOs.length} PO
               </span>
             </div>
-            <div className="divide-y divide-stone-100 max-h-64 overflow-y-auto">
+            <div className="divide-y divide-stone-100 max-h-72 overflow-y-auto">
               {activePOs.length === 0 ? (
                 <p className="p-5 text-center text-xs text-stone-400">
                   Tidak ada Pre-Order aktif yang menunggu produksi.
                 </p>
               ) : (
                 activePOs.map((po) => {
-                  const { producedByProduct } = getPOProductionProgress(po, productions);
+                  const isPicked = selectedPoIds.includes(po.id);
+                  const { producedByProduct } = getPOProductionProgress(po, productions, preorders);
                   return (
-                    <div key={po.id} className="p-3.5 space-y-2 hover:bg-stone-50/70 transition">
+                    <div
+                      key={po.id}
+                      className={`p-3.5 space-y-2 transition ${
+                        isPicked ? 'bg-bakery-50/40' : 'hover:bg-stone-50/70'
+                      }`}
+                    >
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <p className="text-xs font-bold text-stone-900 truncate">
@@ -385,10 +563,14 @@ export const ProductionView: React.FC<ProductionViewProps> = ({
                         </div>
                         <button
                           type="button"
-                          onClick={() => setSelectedPoId(po.id)}
-                          className="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-bakery-100 text-stone-700 text-[11px] font-semibold shrink-0"
+                          onClick={() => togglePoSelection(po.id)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 transition ${
+                            isPicked
+                              ? 'bg-bakery-600 text-white'
+                              : 'bg-stone-100 hover:bg-bakery-100 text-stone-700'
+                          }`}
                         >
-                          Pilih
+                          {isPicked ? '✓ Dipilih' : '+ Pilih'}
                         </button>
                       </div>
                       <div className="space-y-1">
@@ -425,7 +607,7 @@ export const ProductionView: React.FC<ProductionViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() =>
-                                  handlePickPOItem(po, it.id, remain > 0 ? remain : it.qty)
+                                  handlePickSinglePOItem(po, it.id, remain > 0 ? remain : it.qty)
                                 }
                                 className="text-bakery-700 hover:text-bakery-900 font-bold shrink-0"
                               >
@@ -443,7 +625,7 @@ export const ProductionView: React.FC<ProductionViewProps> = ({
           </div>
 
           <div className="bg-white rounded-2xl border border-stone-200/80 overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-stone-100">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-stone-100">
               <h3 className="font-bold text-stone-900 text-sm">Daftar Resep (BOM)</h3>
               <p className="text-[11px] text-stone-500">Atur takaran bahan baku per 1 pcs produk</p>
             </div>
@@ -493,10 +675,55 @@ export const ProductionView: React.FC<ProductionViewProps> = ({
 
       {/* Riwayat Produksi */}
       <div className="bg-white rounded-2xl border border-stone-200/80 overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-stone-100">
-          <h3 className="font-bold text-stone-900 text-sm">Riwayat Batch Produksi</h3>
+        <div className="px-4 sm:px-5 py-3 border-b border-stone-100">
+          <h3 className="font-bold text-stone-900 text-xs sm:text-sm">Riwayat Batch Produksi</h3>
         </div>
-        <div className="overflow-x-auto">
+
+        {/* Mobile Cards */}
+        <div className={`${isMobileMode ? 'divide-y divide-stone-100' : 'divide-y divide-stone-100 md:hidden'}`}>
+          {productions.length === 0 ? (
+            <p className="py-6 text-center text-xs text-stone-400">
+              Belum ada riwayat batch produksi.
+            </p>
+          ) : (
+            productions.map((b) => (
+              <div key={b.id} className="p-3.5 space-y-1.5 tabular-nums">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-bold text-xs text-stone-900 truncate">
+                      {b.productName}
+                      {b.poId ? ` · ${b.poId}` : ''}
+                    </p>
+                    <p className="text-[10px] text-stone-400">
+                      {b.id} · {formatDate(b.date)}
+                    </p>
+                  </div>
+                  <span className="font-bold text-xs text-emerald-700 shrink-0">
+                    +{b.qty} pcs
+                  </span>
+                </div>
+                <p className="text-[11px] text-stone-600 leading-snug">
+                  {(b.materialsUsed || [])
+                    .map((m) => `${m.name} (${m.qty} ${m.unit})`)
+                    .join(', ') || '-'}
+                </p>
+                <div className="flex items-center justify-between pt-1 text-xs">
+                  <span className="font-bold text-stone-900">HPP: {formatRupiah(b.totalCost)}</span>
+                  <button
+                    type="button"
+                    onClick={() => onRollbackProduction(b.id)}
+                    className="text-[11px] font-semibold text-rose-600 hover:underline"
+                  >
+                    Batalkan
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Desktop Table */}
+        <div className={`${isMobileMode ? 'hidden' : 'hidden md:block'} overflow-x-auto`}>
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-stone-50 text-[11px] text-stone-500 border-b border-stone-200">

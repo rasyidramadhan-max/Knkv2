@@ -1,16 +1,18 @@
 import React, { useState } from 'react';
-import { Search } from 'lucide-react';
-import type { OrderLineItem, PaymentMethod, Product } from '../../types/erp';
+import { Printer, Search, ShoppingBag } from 'lucide-react';
+import type { OrderLineItem, PaymentMethod, Product, Sale } from '../../types/erp';
 import { calculateCartTotals } from '../../utils/erpLogic';
-import { formatRupiah, getProductFallbackImage } from '../../utils/format';
+import { formatDate, formatRupiah, getProductFallbackImage } from '../../utils/format';
 
 interface POSViewProps {
   products: Product[];
+  sales: Sale[];
   cart: OrderLineItem[];
   isMobileMode: boolean;
   onAddToCart: (productId: string) => void;
   onUpdateCartQty: (productId: string, delta: number) => void;
   onClearCart: () => void;
+  onPrintSale: (sale: Sale) => void;
   onCheckout: (params: {
     customer: string;
     payment: PaymentMethod;
@@ -23,11 +25,13 @@ const CATEGORIES = ['Semua', 'Roti', 'Pastry', 'Kue', 'Minuman'];
 
 export const POSView: React.FC<POSViewProps> = ({
   products,
+  sales,
   cart,
   isMobileMode,
   onAddToCart,
   onUpdateCartQty,
   onClearCart,
+  onPrintSale,
   onCheckout,
 }) => {
   const [search, setSearch] = useState('');
@@ -63,11 +67,13 @@ export const POSView: React.FC<POSViewProps> = ({
     }
   };
 
+  const totalCartItems = cart.reduce((sum, c) => sum + Number(c.qty), 0);
+
   return (
-    <div className={`grid gap-5 ${isMobileMode ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-12'}`}>
+    <div className={`grid gap-4 sm:gap-5 ${isMobileMode ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-12'}`}>
       {/* Left: Product Catalog */}
-      <div className={`${isMobileMode ? '' : 'lg:col-span-7 xl:col-span-8'} space-y-4`}>
-        <div className="flex flex-col sm:flex-row gap-2.5">
+      <div className={`${isMobileMode ? '' : 'lg:col-span-7 xl:col-span-8'} space-y-3 sm:space-y-4`}>
+        <div className="flex flex-col sm:flex-row gap-2">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -76,16 +82,16 @@ export const POSView: React.FC<POSViewProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari roti, pastry, kue..."
-              className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-stone-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-bakery-500"
+              className="w-full pl-9 pr-4 py-2 sm:py-2.5 rounded-xl border border-stone-200 bg-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-bakery-500"
             />
           </div>
-          <div className="flex gap-1.5 overflow-x-auto pb-1">
+          <div className="flex gap-1.5 overflow-x-auto pb-0.5">
             {CATEGORIES.map((cat) => (
               <button
                 key={cat}
                 type="button"
                 onClick={() => setCategory(cat)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-semibold shrink-0 transition ${
+                className={`px-3 py-1.5 sm:py-2 rounded-xl text-xs font-semibold shrink-0 transition ${
                   category === cat
                     ? 'bg-bakery-600 text-white'
                     : 'bg-white border border-stone-200 text-stone-600 hover:bg-stone-50'
@@ -98,7 +104,7 @@ export const POSView: React.FC<POSViewProps> = ({
         </div>
 
         <div
-          className={`grid gap-3.5 ${
+          className={`grid gap-2.5 sm:gap-3.5 ${
             isMobileMode ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3 xl:grid-cols-4'
           }`}
         >
@@ -110,17 +116,20 @@ export const POSView: React.FC<POSViewProps> = ({
             filteredProducts.map((p) => {
               const out = Number(p.stock) <= 0;
               const fallback = getProductFallbackImage(p.name, p.category);
+              const inCartQty = cart.find((c) => c.id === p.id)?.qty || 0;
               return (
                 <button
                   key={p.id}
                   type="button"
                   disabled={out}
                   onClick={() => onAddToCart(p.id)}
-                  className={`text-left bg-white rounded-2xl overflow-hidden border border-stone-200/80 hover:border-bakery-400 transition flex flex-col ${
+                  className={`text-left bg-white rounded-2xl overflow-hidden border ${
+                    inCartQty > 0 ? 'border-bakery-500 ring-1 ring-bakery-400' : 'border-stone-200/80'
+                  } hover:border-bakery-400 transition flex flex-col ${
                     out ? 'opacity-50 cursor-not-allowed' : 'active:scale-[0.98]'
                   }`}
                 >
-                  <div className="relative w-full h-28 bg-stone-100 overflow-hidden">
+                  <div className="relative w-full h-24 sm:h-28 bg-stone-100 overflow-hidden">
                     <img
                       src={p.image || fallback}
                       onError={(e) => {
@@ -131,21 +140,26 @@ export const POSView: React.FC<POSViewProps> = ({
                       className="w-full h-full object-cover"
                     />
                     <span
-                      className={`absolute top-2 right-2 px-2 py-0.5 rounded-lg text-[10px] font-bold tabular-nums ${
+                      className={`absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
                         out ? 'bg-rose-600 text-white' : 'bg-white/95 text-stone-800'
                       }`}
                     >
                       {out ? 'Habis' : `Stok: ${p.stock}`}
                     </span>
+                    {inCartQty > 0 && (
+                      <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-bakery-600 text-white text-[10px] font-bold tabular-nums">
+                        {inCartQty}x di keranjang
+                      </span>
+                    )}
                   </div>
-                  <div className="p-3 flex-1 flex flex-col justify-between">
+                  <div className="p-2.5 sm:p-3 flex-1 flex flex-col justify-between">
                     <div>
                       <p className="font-bold text-stone-900 text-xs leading-snug line-clamp-2 min-h-[2rem]">
                         {p.name}
                       </p>
                       <p className="text-[10px] text-stone-400 mt-0.5">{p.category}</p>
                     </div>
-                    <p className="font-extrabold text-bakery-700 text-xs sm:text-sm mt-2 tabular-nums">
+                    <p className="font-extrabold text-bakery-700 text-xs sm:text-sm mt-1.5 tabular-nums">
                       {formatRupiah(p.price)}
                     </p>
                   </div>
@@ -157,8 +171,8 @@ export const POSView: React.FC<POSViewProps> = ({
       </div>
 
       {/* Right: Cart & Checkout */}
-      <div className={isMobileMode ? '' : 'lg:col-span-5 xl:col-span-4'}>
-        <div className="bg-white rounded-2xl border border-stone-200/80 p-4 space-y-4 sticky top-20">
+      <div id="pos-cart-panel" className={isMobileMode ? '' : 'lg:col-span-5 xl:col-span-4'}>
+        <div className="bg-white rounded-2xl border border-stone-200/80 p-3.5 sm:p-4 space-y-3.5 sm:space-y-4 sticky top-20">
           <div className="flex items-center justify-between border-b border-stone-100 pb-3">
             <h3 className="font-bold text-stone-900 text-sm">Keranjang Kasir</h3>
             <button
@@ -297,10 +311,70 @@ export const POSView: React.FC<POSViewProps> = ({
             onClick={handleCheckout}
             className="w-full py-3 rounded-xl bg-bakery-600 hover:bg-bakery-700 text-white font-bold text-sm shadow-sm transition"
           >
-            Bayar & Cetak Struk
+            Bayar & Cetak Faktur
           </button>
+
+          {sales.length > 0 && (
+            <div className="pt-3 border-t border-stone-100 space-y-2">
+              <p className="text-[11px] font-bold text-stone-500">Faktur Terakhir (Cetak Ulang)</p>
+              <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                {sales.slice(0, 4).map((s) => (
+                  <div
+                    key={s.id}
+                    className="flex items-center justify-between gap-2 bg-stone-50 rounded-xl px-2.5 py-1.5 text-[11px] tabular-nums"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-stone-800 truncate">
+                        {s.id} · {s.customer}
+                      </p>
+                      <p className="text-[10px] text-stone-500">
+                        {formatRupiah(s.total)} · {formatDate(s.date)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onPrintSale(s)}
+                      aria-label={`Cetak faktur ${s.id}`}
+                      className="px-2 py-1 rounded-lg bg-white border border-stone-200 hover:bg-stone-100 text-stone-700 font-semibold inline-flex items-center gap-1 shrink-0"
+                    >
+                      <Printer className="w-3 h-3" />
+                      <span>Cetak</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
+
+      {totalCartItems > 0 && (
+        <div
+          className={`${
+            isMobileMode ? 'flex max-w-[410px] mx-auto' : 'flex lg:hidden'
+          } fixed bottom-[58px] inset-x-2.5 z-20`}
+        >
+          <button
+            type="button"
+            onClick={() =>
+              document
+                .getElementById('pos-cart-panel')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            }
+            className="w-full py-2.5 px-3.5 rounded-2xl bg-stone-900 border border-stone-700/70 text-white shadow-2xl flex items-center justify-between gap-3 text-xs font-bold"
+          >
+            <span className="flex items-center gap-2 tabular-nums">
+              <ShoppingBag className="w-4 h-4 text-bakery-400" />
+              <span>
+                {totalCartItems} item · {formatRupiah(totals.total)}
+              </span>
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-bakery-600 text-white text-[11px]">
+              Ke Keranjang &darr;
+            </span>
+          </button>
+        </div>
+      )}
     </div>
   );
 };

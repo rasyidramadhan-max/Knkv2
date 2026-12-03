@@ -26,13 +26,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   });
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5 sm:space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs font-medium text-stone-500">{liveDate}</p>
+        <p className="text-[11px] sm:text-xs font-medium text-stone-500">{liveDate}</p>
         <button
           type="button"
           onClick={onOpenBrandModal}
-          className="text-xs font-semibold text-bakery-700 hover:underline"
+          className="text-[11px] sm:text-xs font-semibold text-bakery-700 hover:underline"
         >
           Ubah Logo & Nama Toko
         </button>
@@ -40,54 +40,64 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* KPI Cards */}
       <div
-        className={`grid gap-3.5 ${
+        className={`grid gap-2.5 sm:gap-3.5 ${
           isMobileMode ? 'grid-cols-2' : 'grid-cols-2 xl:grid-cols-4'
         }`}
       >
-        <div className="bg-white rounded-2xl p-4 border border-stone-200/80">
-          <p className="text-xs font-semibold text-stone-500">Uang Masuk</p>
-          <p className="text-lg sm:text-2xl font-extrabold text-emerald-700 mt-1 tabular-nums">
+        <div className="bg-white rounded-2xl p-3 sm:p-4 border border-stone-200/80">
+          <p className="text-[11px] sm:text-xs font-semibold text-stone-500">Uang Masuk</p>
+          <p className="text-base sm:text-2xl font-extrabold text-emerald-700 mt-0.5 sm:mt-1 tabular-nums">
             {formatRupiah(metrics.cashIn)}
           </p>
-          <p className="text-[11px] text-stone-400 mt-0.5">POS, DP & Pelunasan PO</p>
+          <p className="text-[10px] sm:text-[11px] text-stone-400 mt-0.5 truncate">
+            POS, DP & Pelunasan PO
+          </p>
         </div>
 
-        <div className="bg-white rounded-2xl p-4 border border-stone-200/80">
-          <p className="text-xs font-semibold text-stone-500">Uang Keluar</p>
-          <p className="text-lg sm:text-2xl font-extrabold text-rose-600 mt-1 tabular-nums">
+        <div className="bg-white rounded-2xl p-3 sm:p-4 border border-stone-200/80">
+          <p className="text-[11px] sm:text-xs font-semibold text-stone-500">Uang Keluar</p>
+          <p className="text-base sm:text-2xl font-extrabold text-rose-600 mt-0.5 sm:mt-1 tabular-nums">
             {formatRupiah(metrics.cashOut)}
           </p>
-          <p className="text-[11px] text-stone-400 mt-0.5">Nota Bahan, Aset & Biaya</p>
+          <p className="text-[10px] sm:text-[11px] text-stone-400 mt-0.5 truncate">
+            Nota Bahan, Aset & Biaya
+          </p>
         </div>
 
-        <div className="bg-white rounded-2xl p-4 border border-stone-200/80">
-          <p className="text-xs font-semibold text-stone-500">Saldo Kas Bersih</p>
-          <p className="text-lg sm:text-2xl font-extrabold text-stone-900 mt-1 tabular-nums">
+        <div className="bg-white rounded-2xl p-3 sm:p-4 border border-stone-200/80">
+          <p className="text-[11px] sm:text-xs font-semibold text-stone-500">Saldo Kas Bersih</p>
+          <p className="text-base sm:text-2xl font-extrabold text-stone-900 mt-0.5 sm:mt-1 tabular-nums">
             {formatRupiah(metrics.netCash)}
           </p>
-          <p className="text-[11px] text-stone-400 mt-0.5">Akumulasi kas saat ini</p>
+          <p className="text-[10px] sm:text-[11px] text-stone-400 mt-0.5 truncate">
+            Akumulasi kas saat ini
+          </p>
         </div>
 
-        <div className="bg-bakery-50 rounded-2xl p-4 border border-bakery-200">
-          <p className="text-xs font-semibold text-bakery-800">Piutang PO Aktif</p>
-          <p className="text-lg sm:text-2xl font-extrabold text-bakery-900 mt-1 tabular-nums">
+        <div className="bg-bakery-50 rounded-2xl p-3 sm:p-4 border border-bakery-200">
+          <p className="text-[11px] sm:text-xs font-semibold text-bakery-800">Piutang PO Aktif</p>
+          <p className="text-base sm:text-2xl font-extrabold text-bakery-900 mt-0.5 sm:mt-1 tabular-nums">
             {formatRupiah(metrics.totalReceivable)}
           </p>
-          <p className="text-[11px] text-bakery-700 mt-0.5 tabular-nums">
+          <p className="text-[10px] sm:text-[11px] text-bakery-700 mt-0.5 tabular-nums">
             {metrics.unpaidPOCount} PO belum lunas
           </p>
         </div>
       </div>
 
       {/* Dashboard 2 Columns */}
-      <div className={`grid gap-5 ${isMobileMode ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-12'}`}>
+      <div
+        className={`grid gap-3.5 sm:gap-5 ${
+          isMobileMode ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-12'
+        }`}
+      >
         <div
           className={`${
             isMobileMode ? '' : 'lg:col-span-7'
           } bg-white rounded-2xl border border-stone-200/80 overflow-hidden`}
         >
-          <div className="px-5 py-3.5 border-b border-stone-100 flex items-center justify-between">
-            <h3 className="font-bold text-stone-900 text-sm">Mutasi Kas Terbaru</h3>
+          <div className="px-4 sm:px-5 py-3 border-b border-stone-100 flex items-center justify-between">
+            <h3 className="font-bold text-stone-900 text-xs sm:text-sm">Mutasi Kas Terbaru</h3>
             <button
               type="button"
               onClick={() => onNavigate('cashflow')}
@@ -98,10 +108,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div className="divide-y divide-stone-100">
             {recentCashflow.length === 0 ? (
-              <p className="p-6 text-center text-xs text-stone-400">Belum ada mutasi kas.</p>
+              <p className="p-5 text-center text-xs text-stone-400">Belum ada mutasi kas.</p>
             ) : (
               recentCashflow.map((c) => (
-                <div key={c.id} className="px-5 py-3 flex items-center justify-between gap-3">
+                <div
+                  key={c.id}
+                  className="px-4 sm:px-5 py-2.5 sm:py-3 flex items-center justify-between gap-2.5"
+                >
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-stone-900 truncate">{c.category}</p>
                     <p className="text-[11px] text-stone-500 truncate">{c.note}</p>
@@ -120,10 +133,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        <div className={`${isMobileMode ? '' : 'lg:col-span-5'} space-y-5`}>
+        <div className={`${isMobileMode ? '' : 'lg:col-span-5'} space-y-3.5 sm:space-y-5`}>
           <div className="bg-white rounded-2xl border border-stone-200/80 overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-stone-100 flex items-center justify-between">
-              <h3 className="font-bold text-stone-900 text-sm">Peringatan Bahan Menipis</h3>
+            <div className="px-4 sm:px-5 py-3 border-b border-stone-100 flex items-center justify-between">
+              <h3 className="font-bold text-stone-900 text-xs sm:text-sm">
+                Peringatan Bahan Menipis
+              </h3>
               <button
                 type="button"
                 onClick={() => onNavigate('ingredients')}
@@ -134,14 +149,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <div className="divide-y divide-stone-100">
               {metrics.lowStockIngredients.length === 0 ? (
-                <p className="p-5 text-center text-xs text-emerald-700 font-medium">
+                <p className="p-4 text-center text-xs text-emerald-700 font-medium">
                   Semua stok bahan baku aman!
                 </p>
               ) : (
                 metrics.lowStockIngredients.map((i) => (
-                  <div key={i.id} className="px-5 py-3 flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-bold text-stone-900">{i.name}</p>
+                  <div
+                    key={i.id}
+                    className="px-4 sm:px-5 py-2.5 sm:py-3 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-stone-900 truncate">{i.name}</p>
                       <p className="text-[11px] text-rose-600 font-semibold tabular-nums">
                         Sisa: {i.stock} {i.unit} · Min: {i.minStock}
                       </p>
@@ -149,7 +167,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onNavigate('ingredients')}
-                      className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold"
+                      className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold shrink-0"
                     >
                       Beli
                     </button>
@@ -159,17 +177,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-stone-200/80 p-4 flex items-center justify-between gap-3">
+          <div className="bg-white rounded-2xl border border-stone-200/80 p-3.5 sm:p-4 flex items-center justify-between gap-3">
             <div>
-              <p className="text-xs font-semibold text-stone-500">Total Nilai Aset Peralatan</p>
-              <p className="text-lg font-extrabold text-stone-900 mt-0.5 tabular-nums">
+              <p className="text-[11px] sm:text-xs font-semibold text-stone-500">
+                Total Nilai Aset Peralatan
+              </p>
+              <p className="text-base sm:text-lg font-extrabold text-stone-900 mt-0.5 tabular-nums">
                 {formatRupiah(metrics.totalAssetValue)}
               </p>
             </div>
             <button
               type="button"
               onClick={() => onNavigate('assets')}
-              className="px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-semibold text-stone-700 transition whitespace-nowrap"
+              className="px-3 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-semibold text-stone-700 transition whitespace-nowrap"
             >
               Kelola Aset
             </button>

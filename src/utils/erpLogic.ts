@@ -101,12 +101,40 @@ export function previewProductionMaterials(
   return { items, enough, estimatedCost };
 }
 
+export function parsePOIds(poIdStr?: string): string[] {
+  if (!poIdStr) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of poIdStr.split(',')) {
+    const trimmed = part.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+  }
+  return out;
+}
+
+export function normalizePOIds(poIds?: string[], poId?: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of [...(poIds || []), ...parsePOIds(poId)]) {
+    const trimmed = id.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+  }
+  return out;
+}
+
 export function executeProductionBatch(
   state: AppState,
   params: {
     productId: string;
     qty: number;
     poId?: string;
+    poIds?: string[];
     note?: string;
     autoUpdatePOStatus?: boolean;
     nowIso?: string;
@@ -139,9 +167,11 @@ export function executeProductionBatch(
 
   const nowIso = params.nowIso || new Date().toISOString();
   const batchId = params.batchId || 'BCH-' + Date.now().toString().slice(-5);
-  const poId = params.poId || '';
+  const linkedPOIds = normalizePOIds(params.poIds, params.poId);
+  const poId = linkedPOIds.join(', ');
   const note =
-    (params.note || '').trim() || (poId ? `Produksi untuk ${poId}` : 'Produksi Harian');
+    (params.note || '').trim() ||
+    (linkedPOIds.length > 0 ? `Produksi untuk ${poId}` : 'Produksi Harian');
 
   const batch: ProductionBatch = {
     id: batchId,
@@ -168,8 +198,9 @@ export function executeProductionBatch(
     p.id === product.id ? { ...p, stock: Number(p.stock) + safeQty } : p
   );
 
+  const linkedSet = new Set(linkedPOIds);
   const nextPreorders = state.preorders.map((po) => {
-    if (poId && params.autoUpdatePOStatus && po.id === poId && po.status === 'Menunggu') {
+    if (params.autoUpdatePOStatus && linkedSet.has(po.id) && po.status === 'Menunggu') {
       return { ...po, status: 'Diproses' };
     }
     return po;
@@ -462,17 +493,181 @@ export function computeAssetMetrics(assets: Asset[]) {
   return { totalValue, totalUnits, itemTypes: assets.length, goodUnits, issueUnits };
 }
 
-export function getPOProductionProgress(po: PreOrder, productions: ProductionBatch[]) {
-  const producedByProduct: Record<string, number> = {};
-  productions
-    .filter((b) => b.poId === po.id)
-    .forEach((b) => {
-      producedByProduct[b.productId] = (producedByProduct[b.productId] || 0) + Number(b.qty);
-    });
+export function getAllocatedProductionsByPO(
+  preorders: PreOrder[],
+  productions: ProductionBatch[]
+): Record<string, Record<string, number>> {
+  const result: Record<string, Record<string, number>> = {};
+  const orderedByPO: Record<string, Record<string, number>> = {};
+
+  for (const po of preorders) {
+    result[po.id] = {};
+    orderedByPO[po.id] = {};
+    for (const item of po.items) {
+      orderedByPO[po.id][item.id] = (orderedByPO[po.id][item.id] || 0) + Number(item.qty);
+    }
+  }
+
+  // First allocate single-PO batches directly
+  const multiBatches: ProductionBatch[] = [];
+  for (const batch of productions) {
+    const ids = parsePOIds(batch.poId);
+    if (ids.length === 0) continue;
+    if (ids.length === 1) {
+      const targetId = ids[0];
+      if (!result[targetId]) result[targetId] = {};
+      result[targetId][batch.productId] =
+        (result[targetId][batch.productId] || 0) + Number(batch.qty);
+    } else {
+      multiBatches.push(batch);
+    }
+  }
+
+  // Then allocate multi-PO batches across remaining needs of linked POs (oldest first)
+  for (const batch of [...multiBatches].reverse()) {
+    const ids = parsePOIds(batch.poId);
+    let remaining = Number(batch.qty);
+
+    const matchingIds = ids.filter((id) => (orderedByPO[id]?.[batch.productId] || 0) > 0);
+    const targets = matchingIds.length > 0 ? matchingIds : ids;
+
+    for (const id of targets) {
+      if (remaining <= 0) break;
+      if (!result[id]) result[id] = {};
+      const ordered = orderedByPO[id]?.[batch.productId] || 0;
+      const current = result[id][batch.productId] || 0;
+      const need = Math.max(0, ordered - current);
+      if (need > 0) {
+        const give = Math.min(remaining, need);
+        result[id][batch.productId] = current + give;
+        remaining -= give;
+      }
+    }
+
+    // Put any extra overproduction onto the first linked target
+    if (remaining > 0 && targets.length > 0) {
+      const firstId = targets[0];
+      if (!result[firstId]) result[firstId] = {};
+      result[firstId][batch.productId] = (result[firstId][batch.productId] || 0) + remaining;
+    }
+  }
+
+  return result;
+}
+
+export function getPOProductionProgress(
+  po: PreOrder,
+  productions: ProductionBatch[],
+  allPreorders?: PreOrder[]
+) {
+  const allocated = getAllocatedProductionsByPO(allPreorders || [po], productions);
+  const producedByProduct: Record<string, number> = allocated[po.id] || {};
   const allDone =
     po.items.length > 0 &&
     po.items.every((it) => (producedByProduct[it.id] || 0) >= Number(it.qty));
   return { producedByProduct, allDone };
+}
+
+export interface MultiPOProductNeed {
+  productId: string;
+  name: string;
+  currentStock: number;
+  totalOrdered: number;
+  totalProduced: number;
+  remainQty: number;
+  poBreakdown: Array<{
+    poId: string;
+    customer: string;
+    dueDate: string;
+    orderedQty: number;
+    remainQty: number;
+  }>;
+}
+
+export function aggregateMultiplePOItems(
+  selectedPOs: PreOrder[],
+  productions: ProductionBatch[],
+  products: Product[],
+  allPreorders?: PreOrder[]
+): {
+  items: MultiPOProductNeed[];
+  totalOrderedPcs: number;
+  totalProducedPcs: number;
+  totalRemainPcs: number;
+  readyPOIds: string[];
+} {
+  const pool = allPreorders && allPreorders.length > 0 ? allPreorders : selectedPOs;
+  const allocated = getAllocatedProductionsByPO(pool, productions);
+  const byProduct = new Map<string, MultiPOProductNeed>();
+  const readyPOIds: string[] = [];
+
+  for (const po of selectedPOs) {
+    const poProducedMap = allocated[po.id] || {};
+    const poAllDone =
+      po.items.length > 0 &&
+      po.items.every((it) => (poProducedMap[it.id] || 0) >= Number(it.qty));
+    if (poAllDone && po.status !== 'Siap Diambil') {
+      readyPOIds.push(po.id);
+    }
+
+    // Sum per-product quantities inside this PO in case a PO had duplicate lines
+    const poItemMap = new Map<string, { name: string; qty: number }>();
+    for (const it of po.items) {
+      const prev = poItemMap.get(it.id);
+      if (prev) {
+        prev.qty += Number(it.qty);
+      } else {
+        poItemMap.set(it.id, { name: it.name, qty: Number(it.qty) });
+      }
+    }
+
+    for (const [productId, line] of poItemMap.entries()) {
+      const prodObj = products.find((p) => p.id === productId);
+      const poDone = poProducedMap[productId] || 0;
+      const poRemain = Math.max(0, line.qty - poDone);
+
+      let entry = byProduct.get(productId);
+      if (!entry) {
+        entry = {
+          productId,
+          name: prodObj?.name || line.name,
+          currentStock: Number(prodObj?.stock || 0),
+          totalOrdered: 0,
+          totalProduced: 0,
+          remainQty: 0,
+          poBreakdown: [],
+        };
+        byProduct.set(productId, entry);
+      }
+
+      entry.totalOrdered += line.qty;
+      entry.totalProduced += Math.min(line.qty, poDone);
+      entry.remainQty += poRemain;
+      entry.poBreakdown.push({
+        poId: po.id,
+        customer: po.customer,
+        dueDate: po.dueDate,
+        orderedQty: line.qty,
+        remainQty: poRemain,
+      });
+    }
+  }
+
+  const items = Array.from(byProduct.values()).sort(
+    (a, b) => b.remainQty - a.remainQty || b.totalOrdered - a.totalOrdered
+  );
+
+  const totalOrderedPcs = items.reduce((s, it) => s + it.totalOrdered, 0);
+  const totalProducedPcs = items.reduce((s, it) => s + it.totalProduced, 0);
+  const totalRemainPcs = items.reduce((s, it) => s + it.remainQty, 0);
+
+  return {
+    items,
+    totalOrderedPcs,
+    totalProducedPcs,
+    totalRemainPcs,
+    readyPOIds,
+  };
 }
 
 export function buildCashflowCSV(cashflow: CashflowEntry[]): string {

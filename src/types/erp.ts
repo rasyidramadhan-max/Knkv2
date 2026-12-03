@@ -171,12 +171,17 @@ export interface ReceiptData {
   id: string;
   date: string;
   customer: string;
+  customerPhone?: string;
+  dueDate?: string;
+  note?: string;
   payment: string;
   items: OrderLineItem[];
   subtotal: number;
   discount: number;
   total: number;
   paidAmount?: number;
+  cashReceived?: number;
+  change?: number;
 }
 
 export interface ToastMessage {

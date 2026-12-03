@@ -34,58 +34,58 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
   );
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5 sm:space-y-5">
       <div
-        className={`grid gap-3.5 ${
+        className={`grid gap-2.5 sm:gap-3.5 ${
           isMobileMode ? 'grid-cols-2' : 'grid-cols-2 lg:grid-cols-3'
         }`}
       >
-        <div className="bg-emerald-50 rounded-2xl p-4 border border-emerald-200">
-          <p className="text-xs font-semibold text-emerald-800">Total Uang Masuk</p>
-          <p className="text-xl font-extrabold text-emerald-900 mt-1 tabular-nums">
+        <div className="bg-emerald-50 rounded-2xl p-3 sm:p-4 border border-emerald-200">
+          <p className="text-[11px] sm:text-xs font-semibold text-emerald-800">Total Uang Masuk</p>
+          <p className="text-base sm:text-xl font-extrabold text-emerald-900 mt-0.5 sm:mt-1 tabular-nums">
             {formatRupiah(totalIn)}
           </p>
         </div>
-        <div className="bg-rose-50 rounded-2xl p-4 border border-rose-200">
-          <p className="text-xs font-semibold text-rose-800">Total Uang Keluar</p>
-          <p className="text-xl font-extrabold text-rose-900 mt-1 tabular-nums">
+        <div className="bg-rose-50 rounded-2xl p-3 sm:p-4 border border-rose-200">
+          <p className="text-[11px] sm:text-xs font-semibold text-rose-800">Total Uang Keluar</p>
+          <p className="text-base sm:text-xl font-extrabold text-rose-900 mt-0.5 sm:mt-1 tabular-nums">
             {formatRupiah(totalOut)}
           </p>
         </div>
-        <div className="bg-white rounded-2xl p-4 border border-stone-200 col-span-2 lg:col-span-1">
-          <p className="text-xs font-semibold text-stone-500">Saldo Bersih</p>
-          <p className="text-xl font-extrabold text-stone-900 mt-1 tabular-nums">
+        <div className="bg-white rounded-2xl p-3 sm:p-4 border border-stone-200 col-span-2 lg:col-span-1">
+          <p className="text-[11px] sm:text-xs font-semibold text-stone-500">Saldo Bersih</p>
+          <p className="text-base sm:text-xl font-extrabold text-stone-900 mt-0.5 sm:mt-1 tabular-nums">
             {formatRupiah(totalIn - totalOut)}
           </p>
         </div>
       </div>
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-white p-4 rounded-2xl border border-stone-200/80">
-        <div className="flex flex-wrap gap-2">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-white p-3.5 sm:p-4 rounded-2xl border border-stone-200/80">
+        <div className="flex items-center gap-2 w-full sm:w-auto">
           <select
             aria-label="Filter jenis mutasi kas"
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-stone-200 bg-stone-50 text-xs font-medium"
+            className="px-2.5 py-2 rounded-xl border border-stone-200 bg-stone-50 text-xs font-medium shrink-0"
           >
-            <option value="all">Semua Mutasi</option>
-            <option value="masuk">Uang Masuk</option>
-            <option value="keluar">Uang Keluar</option>
+            <option value="all">Semua</option>
+            <option value="masuk">Masuk</option>
+            <option value="keluar">Keluar</option>
           </select>
           <input
             type="text"
             aria-label="Cari mutasi kas"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari keterangan / kategori..."
-            className="px-3.5 py-2 rounded-xl border border-stone-200 bg-stone-50 text-xs w-44 sm:w-56"
+            placeholder="Cari keterangan..."
+            className="flex-1 min-w-0 sm:w-56 px-3 py-2 rounded-xl border border-stone-200 bg-stone-50 text-xs"
           />
         </div>
-        <div className="flex gap-2">
+        <div className="grid grid-cols-2 sm:flex gap-2">
           <button
             type="button"
             onClick={onExportCSV}
-            className="px-3.5 py-2 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-xs font-semibold text-stone-700 inline-flex items-center gap-1.5"
+            className="px-3 py-2 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-xs font-semibold text-stone-700 inline-flex items-center justify-center gap-1.5"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Export CSV</span>
@@ -93,14 +93,51 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
           <button
             type="button"
             onClick={onOpenNewCashflow}
-            className="px-3.5 py-2 rounded-xl bg-bakery-600 hover:bg-bakery-700 text-white text-xs font-semibold"
+            className="px-3 py-2 rounded-xl bg-bakery-600 hover:bg-bakery-700 text-white text-xs font-semibold"
           >
             + Catat Kas
           </button>
         </div>
       </div>
 
-      <div className="bg-white rounded-2xl border border-stone-200/80 overflow-hidden">
+      {/* Mobile Compact Cards */}
+      <div
+        className={`${
+          isMobileMode ? 'block' : 'block md:hidden'
+        } bg-white rounded-2xl border border-stone-200/80 divide-y divide-stone-100 overflow-hidden`}
+      >
+        {filtered.length === 0 ? (
+          <p className="py-8 text-center text-xs text-stone-400">Tidak ada mutasi kas.</p>
+        ) : (
+          filtered.map((c) => (
+            <div
+              key={c.id}
+              className="px-3.5 py-2.5 flex items-center justify-between gap-2.5 tabular-nums"
+            >
+              <div className="min-w-0">
+                <p className="font-bold text-xs text-stone-900 truncate">{c.category}</p>
+                <p className="text-[11px] text-stone-500 truncate">{c.note}</p>
+                <p className="text-[10px] text-stone-400">{formatDate(c.date)}</p>
+              </div>
+              <span
+                className={`text-xs font-extrabold whitespace-nowrap shrink-0 ${
+                  c.type === 'masuk' ? 'text-emerald-700' : 'text-rose-600'
+                }`}
+              >
+                {c.type === 'masuk' ? '+' : '-'}
+                {formatRupiah(c.amount)}
+              </span>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Desktop Table */}
+      <div
+        className={`${
+          isMobileMode ? 'hidden' : 'hidden md:block'
+        } bg-white rounded-2xl border border-stone-200/80 overflow-hidden`}
+      >
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
