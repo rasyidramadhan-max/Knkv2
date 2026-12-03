@@ -6,6 +6,7 @@ import {
   buildEscPosReceiptBytes,
   buildPrintableReceiptHtml,
   computeCrc16Ccitt,
+  DEFAULT_STORE_QRIS_PAYLOAD,
   formatEscPosRow,
   formatReceiptDateParts,
   formatUnitNumber,
@@ -66,7 +67,9 @@ test('formatReceiptDateParts and formatUnitNumber format receipt metadata cleanl
   assert.equal(defaults.address, 'Heliconia V');
   assert.equal(defaults.sawtoothEdge, true);
   assert.equal(defaults.bluetoothPrintMode, 'graphic');
-  assert.equal(defaults.showQris, false);
+  assert.equal(defaults.showQris, true);
+  assert.equal(defaults.qrisMode, 'code');
+  assert.equal(defaults.qrisPayload, DEFAULT_STORE_QRIS_PAYLOAD);
   assert.equal(defaults.qrisDynamicAmount, true);
 });
 
@@ -162,10 +165,16 @@ test('computeCrc16Ccitt and buildDynamicQrisPayload convert static EMVCo QRIS to
   // Standard test vector for CRC16-CCITT (0xFFFF init, 0x1021 poly): "123456789" -> "29B1"
   assert.equal(computeCrc16Ccitt('123456789'), '29B1');
 
-  const staticQris = '0002010102115802ID5913Kin and Krust6009Tangerang63040000';
-  const dynamicQris = buildDynamicQrisPayload(staticQris, 240000);
+  // Verify the built-in Kin and Krust QRIS payload has valid CRC16-CCITT ("A76A")
+  assert.equal(
+    DEFAULT_STORE_QRIS_PAYLOAD.slice(-4),
+    computeCrc16Ccitt(DEFAULT_STORE_QRIS_PAYLOAD.slice(0, -4))
+  );
+
+  const dynamicQris = buildDynamicQrisPayload(DEFAULT_STORE_QRIS_PAYLOAD, 240000);
 
   assert.ok(dynamicQris.startsWith('000201010212'));
+  assert.ok(dynamicQris.includes('Kin and Krust, Makanan &'));
   assert.ok(dynamicQris.includes('5406240000'));
   const bodyWithoutCrc = dynamicQris.slice(0, -4);
   const crcPart = dynamicQris.slice(-4);

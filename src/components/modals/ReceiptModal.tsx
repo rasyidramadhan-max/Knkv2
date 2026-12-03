@@ -14,6 +14,7 @@ import {
 import type { BrandConfig, ReceiptData, ReceiptTemplateConfig } from '../../types/erp';
 import { formatDate, formatRupiah, getBrandFallbackLogo } from '../../utils/format';
 import {
+  DEFAULT_STORE_QRIS_PAYLOAD,
   disconnectBluetoothPrinter,
   formatReceiptDateParts,
   formatUnitNumber,
@@ -57,10 +58,20 @@ function loadSavedTemplate(brand: BrandConfig): {
     const raw = localStorage.getItem(TEMPLATE_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<ReceiptTemplateConfig>;
+      const hasCustomQris = Boolean(
+        parsed.qrisPayload?.trim() || parsed.qrisImageUrl?.trim()
+      );
       return {
         config: {
           ...defaults,
           ...parsed,
+          ...(hasCustomQris
+            ? {}
+            : {
+                showQris: defaults.showQris,
+                qrisMode: defaults.qrisMode,
+                qrisPayload: defaults.qrisPayload,
+              }),
         },
         isCustomized: true,
       };
@@ -620,17 +631,34 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                         placeholder="Tempel kode QRIS (000201...) atau link pembayaran..."
                         className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200 text-[11px] font-mono text-stone-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
                       />
-                      <label className="inline-flex items-center gap-1.5 text-[11px] text-stone-700 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={template.qrisDynamicAmount !== false}
-                          onChange={(e) =>
-                            updateTemplate({ qrisDynamicAmount: e.target.checked })
-                          }
-                          className="rounded border-stone-300 text-emerald-600 focus:ring-emerald-500"
-                        />
-                        <span>Otomatis isi nominal tagihan ke QRIS (QRIS Dinamis)</span>
-                      </label>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-1.5 text-[11px] text-stone-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={template.qrisDynamicAmount !== false}
+                            onChange={(e) =>
+                              updateTemplate({ qrisDynamicAmount: e.target.checked })
+                            }
+                            className="rounded border-stone-300 text-emerald-600 focus:ring-emerald-500"
+                          />
+                          <span>Otomatis isi nominal tagihan ke QRIS (QRIS Dinamis)</span>
+                        </label>
+                        {template.qrisPayload?.trim() !== DEFAULT_STORE_QRIS_PAYLOAD && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateTemplate({
+                                showQris: true,
+                                qrisMode: 'code',
+                                qrisPayload: DEFAULT_STORE_QRIS_PAYLOAD,
+                              })
+                            }
+                            className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 underline"
+                          >
+                            Pakai QRIS Bawaan Toko
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
 

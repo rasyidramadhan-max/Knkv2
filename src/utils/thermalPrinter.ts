@@ -42,6 +42,9 @@ interface BluetoothDeviceLike {
 let activePrinterDevice: BluetoothDeviceLike | null = null;
 let activePrinterChar: BluetoothCharacteristicLike | null = null;
 
+export const DEFAULT_STORE_QRIS_PAYLOAD =
+  '00020101021126610014COM.GO-JEK.WWW01189360091437816329320210G7816329320303UMI51440014ID.CO.QRIS.WWW0215ID10265351744150303UMI5204581253033605802ID5924Kin and Krust, Makanan &6007TANGSEL61051532362070703A016304A76A';
+
 export function getDefaultReceiptTemplate(brand: BrandConfig): ReceiptTemplateConfig {
   return {
     storeName: brand.name || 'BakeFlow Artisan Bakery',
@@ -54,10 +57,10 @@ export function getDefaultReceiptTemplate(brand: BrandConfig): ReceiptTemplateCo
     footerTitle: 'Terima kasih telah berbelanja!',
     footerSubtitle: '',
     bluetoothPrintMode: 'graphic',
-    showQris: false,
-    qrisMode: 'image',
+    showQris: true,
+    qrisMode: 'code',
     qrisImageUrl: '',
-    qrisPayload: '',
+    qrisPayload: DEFAULT_STORE_QRIS_PAYLOAD,
     qrisDynamicAmount: true,
     qrisLabel: 'Scan QRIS untuk Pembayaran',
   };
