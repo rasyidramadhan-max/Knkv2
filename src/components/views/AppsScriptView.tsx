@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowDownToLine, ArrowUpFromLine, Copy } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, Copy, Share2 } from 'lucide-react';
 import { APPS_SCRIPT_CODE } from '../../data/appsScriptCode';
+import { buildShareSyncUrl, isValidGasUrl } from '../../utils/cloudLink';
 
 interface AppsScriptViewProps {
   gasUrl: string;
@@ -31,19 +32,45 @@ export const AppsScriptView: React.FC<AppsScriptViewProps> = ({
     setAutoToggle(autoSync);
   }, [gasUrl, autoSync]);
 
-  const handleCopyCode = async () => {
+  const copyText = async (text: string, successMsg: string) => {
     try {
-      await navigator.clipboard.writeText(APPS_SCRIPT_CODE);
-      onNotify('Kode Code.gs berhasil disalin!', 'success');
+      await navigator.clipboard.writeText(text);
+      onNotify(successMsg, 'success');
     } catch {
       const ta = document.createElement('textarea');
-      ta.value = APPS_SCRIPT_CODE;
+      ta.value = text;
       document.body.appendChild(ta);
       ta.select();
       document.execCommand('copy');
       document.body.removeChild(ta);
-      onNotify('Kode Code.gs berhasil disalin!', 'success');
+      onNotify(successMsg, 'success');
     }
+  };
+
+  const handleCopyCode = () => {
+    void copyText(APPS_SCRIPT_CODE, 'Kode Code.gs berhasil disalin!');
+  };
+
+  const activeTargetUrl = urlInput.trim() || gasUrl;
+
+  const handleCopyShareLink = () => {
+    if (!isValidGasUrl(activeTargetUrl)) {
+      onNotify('Simpan URL Web App Apps Script yang valid terlebih dahulu.', 'error');
+      return;
+    }
+    if (activeTargetUrl !== gasUrl) {
+      onSaveConfig(activeTargetUrl, true);
+      setAutoToggle(true);
+    }
+    const shareUrl = buildShareSyncUrl(window.location.href, activeTargetUrl);
+    if (!shareUrl) {
+      onNotify('Gagal membuat link sinkronisasi.', 'error');
+      return;
+    }
+    void copyText(
+      shareUrl,
+      'Link sinkronisasi HP disalin! Buka link tersebut di HP agar langsung terhubung.'
+    );
   };
 
   return (
@@ -113,6 +140,23 @@ export const AppsScriptView: React.FC<AppsScriptViewProps> = ({
             <ArrowDownToLine className="w-3.5 h-3.5" />
             <span>Pull dari Sheets</span>
           </button>
+          <button
+            type="button"
+            onClick={handleCopyShareLink}
+            className="px-4 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-semibold inline-flex items-center gap-1.5"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            <span>Salin Link Sync HP</span>
+          </button>
+        </div>
+
+        <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 text-xs text-stone-700 leading-relaxed space-y-1">
+          <p className="font-bold text-stone-900">Cara Hubungkan Antar Perangkat (Laptop &harr; HP):</p>
+          <p>
+            URL Google Sheets disimpan per browser. Agar HP langsung terhubung saat membuka link,
+            klik <strong>Salin Link Sync HP</strong> lalu buka link tersebut di browser HP Anda
+            (atau atur GitHub Variable <code className="font-mono">VITE_GAS_URL</code> saat build).
+          </p>
         </div>
 
         <div className="p-3.5 rounded-xl bg-bakery-50 border border-bakery-200 text-xs text-bakery-900 leading-relaxed">

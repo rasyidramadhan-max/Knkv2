@@ -1,5 +1,7 @@
 import React from 'react';
 import {
+  ArrowDownToLine,
+  ArrowUpFromLine,
   Building2,
   CalendarDays,
   CreditCard,
@@ -9,7 +11,6 @@ import {
   Package,
   Pencil,
   ReceiptText,
-  RefreshCw,
   ShoppingCart,
   Wallet,
 } from 'lucide-react';
@@ -24,7 +25,7 @@ interface SidebarProps {
   hasGasUrl: boolean;
   isSyncing: boolean;
   onOpenBrandModal: () => void;
-  onSyncNow: () => void;
+  onSyncNow: (mode: 'push' | 'pull') => void;
   isMobileMode: boolean;
 }
 
@@ -153,15 +154,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {hasGasUrl ? 'Cloud Sheets' : 'Lokal Browser'}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={onSyncNow}
-          disabled={isSyncing}
-          className="w-full py-2 px-3 rounded-xl bg-stone-800 hover:bg-stone-700 disabled:opacity-60 text-xs font-semibold text-stone-200 transition flex items-center justify-center gap-2"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-          <span>{isSyncing ? 'Menyinkronkan...' : 'Sinkronisasi Sekarang'}</span>
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => onSyncNow('pull')}
+            disabled={isSyncing}
+            className="py-2 px-2.5 rounded-xl bg-stone-800 hover:bg-stone-700 disabled:opacity-60 text-xs font-semibold text-stone-200 transition flex items-center justify-center gap-1.5"
+          >
+            <ArrowDownToLine className={`w-3.5 h-3.5 ${isSyncing ? 'animate-pulse' : ''}`} />
+            <span>Tarik</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onSyncNow('push')}
+            disabled={isSyncing}
+            className="py-2 px-2.5 rounded-xl bg-stone-800 hover:bg-stone-700 disabled:opacity-60 text-xs font-semibold text-stone-200 transition flex items-center justify-center gap-1.5"
+          >
+            <ArrowUpFromLine className={`w-3.5 h-3.5 ${isSyncing ? 'animate-pulse' : ''}`} />
+            <span>Kirim</span>
+          </button>
+        </div>
       </div>
     </aside>
   );

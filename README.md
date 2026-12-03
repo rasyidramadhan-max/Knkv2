@@ -50,7 +50,14 @@ Anda juga bisa langsung men-deploy hasil `npm run build` (`dist/`) ke **Vercel**
 4. Klik **Deploy → New deployment**, pilih **Web app**, atur:
    - *Execute as*: **Me**
    - *Who has access*: **Anyone**
-5. Salin URL Web App (`https://script.google.com/macros/s/.../exec`), lalu tempelkan di menu **Apps Script & Sheets** di dalam aplikasi BakeFlow.
+5. Salin URL Web App (`https://script.google.com/macros/s/.../exec`), lalu tempelkan di menu **Apps Script & Sheets** di dalam aplikasi BakeFlow dan klik **Push ke Sheets** dari perangkat utama.
+
+### Sinkronisasi Antar Perangkat (Laptop & HP)
+
+Karena pengaturan URL disimpan di browser masing-masing perangkat, pilih salah satu cara berikut agar HP otomatis terhubung ke backend Google Sheets yang sama:
+
+- **Cara Cepat (Link Sync)**: Di menu **Apps Script & Sheets**, klik **Salin Link Sync HP**, lalu kirim dan buka link tersebut di browser HP Anda.
+- **Cara Permanen (GitHub Variable)**: Di repositori GitHub Anda, buka **Settings → Secrets and variables → Actions → Variables**, tambahkan variable bernama `VITE_GAS_URL` berisi URL Web App Apps Script Anda, lalu deploy ulang. Semua perangkat yang membuka link GitHub Pages akan otomatis terhubung dan menarik data terbaru.
 
 ## Struktur Proyek
 

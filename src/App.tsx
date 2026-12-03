@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ToastContainer } from './components/common/ToastContainer';
 import { Header } from './components/layout/Header';
 import { MobileBottomNav, MobileQuickStrip } from './components/layout/MobileNav';
@@ -55,12 +55,14 @@ import {
   executeProductionBatch,
   rollbackProductionBatch,
 } from './utils/erpLogic';
+import { extractGasConfigFromSearch, isSheetPayloadEmpty } from './utils/cloudLink';
 import { downloadCSV, getProductFallbackImage } from './utils/format';
 
 const STORAGE_KEY = 'bakeflow_erp_v4_data';
 const GAS_URL_KEY = 'bakeflow_erp_gas_url';
 const GAS_AUTO_KEY = 'bakeflow_erp_gas_autosync';
 const VIEW_MODE_KEY = 'bakeflow_erp_view_mode';
+const ENV_GAS_URL = (import.meta.env.VITE_GAS_URL || '').trim();
 
 function sanitizeImage(url: string | undefined, fallback: string): string {
   if (!url || url.trim() === '' || url.includes('placehold.co')) {
@@ -123,12 +125,50 @@ export default function App() {
   const [cart, setCart] = useState<OrderLineItem[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
-  // Google Apps Script settings
-  const [gasUrl, setGasUrl] = useState<string>(() => localStorage.getItem(GAS_URL_KEY) || '');
-  const [autoSync, setAutoSync] = useState<boolean>(
-    () => localStorage.getItem(GAS_AUTO_KEY) === 'true'
-  );
+  // Google Apps Script settings (priority: ?gas= share link -> localStorage -> VITE_GAS_URL)
+  const [initialGasMeta] = useState<{
+    url: string;
+    autoSync: boolean;
+    fromShareLink: boolean;
+  }>(() => {
+    if (typeof window !== 'undefined') {
+      const fromUrl = extractGasConfigFromSearch(window.location.search);
+      if (fromUrl) {
+        try {
+          localStorage.setItem(GAS_URL_KEY, fromUrl.gasUrl);
+          localStorage.setItem(GAS_AUTO_KEY, fromUrl.autoSync ? 'true' : 'false');
+          const cleanUrl = new URL(window.location.href);
+          cleanUrl.searchParams.delete('gas');
+          cleanUrl.searchParams.delete('autosync');
+          window.history.replaceState({}, '', cleanUrl.toString());
+        } catch {
+          // ignore storage/history errors
+        }
+        return { url: fromUrl.gasUrl, autoSync: fromUrl.autoSync, fromShareLink: true };
+      }
+    }
+    const savedUrl = localStorage.getItem(GAS_URL_KEY) || '';
+    const effectiveUrl = savedUrl || ENV_GAS_URL;
+    const savedAuto = localStorage.getItem(GAS_AUTO_KEY);
+    const effectiveAuto =
+      savedAuto !== null ? savedAuto === 'true' : Boolean(effectiveUrl);
+    if (effectiveUrl && !savedUrl) {
+      try {
+        localStorage.setItem(GAS_URL_KEY, effectiveUrl);
+        if (savedAuto === null) {
+          localStorage.setItem(GAS_AUTO_KEY, 'true');
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return { url: effectiveUrl, autoSync: effectiveAuto, fromShareLink: false };
+  });
+
+  const [gasUrl, setGasUrl] = useState<string>(initialGasMeta.url);
+  const [autoSync, setAutoSync] = useState<boolean>(initialGasMeta.autoSync);
   const [isSyncing, setIsSyncing] = useState(false);
+  const didInitialPullRef = useRef(false);
 
   // Modals state
   const [isBrandModalOpen, setBrandModalOpen] = useState(false);
@@ -189,7 +229,7 @@ export default function App() {
           await fetch(targetUrl, {
             method: 'POST',
             mode: 'no-cors',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
             body: JSON.stringify({ action: 'syncAll', payload: overrideState || state }),
           });
           if (!silent) notify('Data berhasil dikirim ke Google Sheets!', 'success');
@@ -201,8 +241,31 @@ export default function App() {
             message?: string;
           };
           if (json.status === 'success' && json.data) {
+            if (isSheetPayloadEmpty(json.data)) {
+              if (!silent) {
+                notify(
+                  'Google Sheets masih kosong. Klik Push ke Sheets dari perangkat utama terlebih dahulu.',
+                  'info'
+                );
+              }
+              return;
+            }
+            const def = getDefaultState();
+            const incomingProducts = (json.data.products || []).map((p) => {
+              const seedMatch = def.products.find((d) => d.id === p.id);
+              const fallback = seedMatch?.image || getProductFallbackImage(p.name, p.category);
+              return {
+                ...p,
+                bom: p.bom || [],
+                image: sanitizeImage(p.image, fallback),
+              };
+            });
             setState((prev) => {
-              const merged = { ...prev, ...json.data };
+              const merged: AppState = {
+                ...prev,
+                ...json.data,
+                products: incomingProducts.length > 0 ? incomingProducts : prev.products,
+              };
               localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
               return merged;
             });
@@ -220,6 +283,17 @@ export default function App() {
     },
     [gasUrl, notify, state]
   );
+
+  useEffect(() => {
+    if (didInitialPullRef.current) return;
+    didInitialPullRef.current = true;
+    if (initialGasMeta.url) {
+      if (initialGasMeta.fromShareLink) {
+        notify('Perangkat terhubung ke Google Sheets! Mengambil data terbaru...', 'info');
+      }
+      void syncWithGoogleSheets('pull', !initialGasMeta.fromShareLink);
+    }
+  }, [initialGasMeta, notify, syncWithGoogleSheets]);
 
   const commitState = useCallback(
     (nextState: AppState, triggerAutoSync = true) => {
@@ -627,7 +701,7 @@ export default function App() {
           hasGasUrl={Boolean(gasUrl)}
           isSyncing={isSyncing}
           onOpenBrandModal={() => setBrandModalOpen(true)}
-          onSyncNow={() => void syncWithGoogleSheets('push')}
+          onSyncNow={(mode) => void syncWithGoogleSheets(mode)}
           isMobileMode={isMobileMode}
         />
 
@@ -640,6 +714,9 @@ export default function App() {
             activeTab={activeTab}
             brand={state.brand}
             viewMode={viewMode}
+            hasGasUrl={Boolean(gasUrl)}
+            isSyncing={isSyncing}
+            onPullSync={() => void syncWithGoogleSheets('pull')}
             onChangeViewMode={handleChangeViewMode}
             onOpenBrandModal={() => setBrandModalOpen(true)}
             onOpenPOModal={() => setPOModalOpen(true)}
@@ -824,7 +901,7 @@ export default function App() {
         brand={state.brand}
         onClose={() => setBrandModalOpen(false)}
         onSave={(brand) => {
-          commitState({ ...state, brand }, false);
+          commitState({ ...state, brand }, true);
           setBrandModalOpen(false);
           notify('Logo & nama toko berhasil diperbarui!', 'success');
         }}

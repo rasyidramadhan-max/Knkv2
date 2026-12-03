@@ -1,5 +1,5 @@
 import React from 'react';
-import { Monitor, Plus, Smartphone } from 'lucide-react';
+import { Monitor, Plus, RefreshCw, Smartphone } from 'lucide-react';
 import type { BrandConfig, TabId, ViewMode } from '../../types/erp';
 import { getBrandFallbackLogo } from '../../utils/format';
 
@@ -50,6 +50,9 @@ interface HeaderProps {
   activeTab: TabId;
   brand: BrandConfig;
   viewMode: ViewMode;
+  hasGasUrl?: boolean;
+  isSyncing?: boolean;
+  onPullSync?: () => void;
   onChangeViewMode: (mode: ViewMode) => void;
   onOpenBrandModal: () => void;
   onOpenPOModal: () => void;
@@ -59,6 +62,9 @@ export const Header: React.FC<HeaderProps> = ({
   activeTab,
   brand,
   viewMode,
+  hasGasUrl = false,
+  isSyncing = false,
+  onPullSync,
   onChangeViewMode,
   onOpenBrandModal,
   onOpenPOModal,
@@ -136,6 +142,19 @@ export const Header: React.FC<HeaderProps> = ({
             <span className="hidden sm:inline">HP</span>
           </button>
         </div>
+
+        {hasGasUrl && onPullSync && (
+          <button
+            type="button"
+            onClick={onPullSync}
+            disabled={isSyncing}
+            title="Tarik data terbaru dari Google Sheets"
+            aria-label="Tarik data terbaru dari Google Sheets"
+            className="p-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 disabled:opacity-60 transition shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+          </button>
+        )}
 
         <button
           type="button"
