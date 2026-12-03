@@ -184,7 +184,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     const paperWidth = format === '58mm' ? '58mm' : '80mm';
     setIsPrintingBt(true);
     try {
-      const res = await printViaWebBluetooth(receipt, brand, paperWidth, template);
+      const res = await printViaWebBluetooth(receipt, brand, paperWidth, logoSrc, template);
       setConnectedPrinter(res.printerName);
       onNotify(`Faktur terkirim langsung ke ${res.printerName}!`, 'success');
     } catch (err) {
@@ -414,6 +414,26 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                   </label>
                 )}
               </div>
+
+              {format !== 'a4' && (
+                <label className="block space-y-1 pt-1 border-t border-stone-200/70">
+                  <span className="text-[11px] font-medium text-stone-600">
+                    Mode Cetak Bluetooth Thermal
+                  </span>
+                  <select
+                    value={template.bluetoothPrintMode ?? 'graphic'}
+                    onChange={(e) =>
+                      updateTemplate({
+                        bluetoothPrintMode: e.target.value as 'graphic' | 'text',
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200 bg-white text-xs text-stone-900 focus:outline-none focus:ring-2 focus:ring-bakery-500/30 focus:border-bakery-500"
+                  >
+                    <option value="graphic">Grafis — Persis Preview + Logo (Direkomendasikan)</option>
+                    <option value="text">Teks Cepat — ESC/POS + Logo</option>
+                  </select>
+                </label>
+              )}
             </div>
           )}
 

@@ -52,6 +52,7 @@ export function getDefaultReceiptTemplate(brand: BrandConfig): ReceiptTemplateCo
     sawtoothEdge: true,
     footerTitle: 'Terima kasih telah berbelanja!',
     footerSubtitle: '',
+    bluetoothPrintMode: 'graphic',
   };
 }
 
@@ -112,7 +113,8 @@ export function buildEscPosReceiptBytes(
   receipt: ReceiptData,
   brand: BrandConfig,
   paperWidth: '58mm' | '80mm' = '58mm',
-  template?: ReceiptTemplateConfig
+  template?: ReceiptTemplateConfig,
+  options?: { skipInit?: boolean }
 ): Uint8Array {
   const tpl = template || getDefaultReceiptTemplate(brand);
   const cols = paperWidth === '80mm' ? 48 : 32;
@@ -122,10 +124,11 @@ export function buildEscPosReceiptBytes(
   const pushBytes = (...vals: number[]) => {
     bytes.push(...vals);
   };
-  const pushText = (text: string) => {
-    const clean = sanitizeAscii(text);
-    for (let i = 0; i < clean.length; i += 1) {
-      bytes.push(clean.charCodeAt(i));
+  // Writes pre-formatted ASCII verbatim without collapsing column-alignment spaces
+  const pushRawAsciiLine = (line: string) => {
+    for (let i = 0; i < line.length; i += 1) {
+      const code = line.charCodeAt(i);
+      bytes.push(code >= 0x20 && code <= 0x7e ? code : 0x20);
     }
     bytes.push(0x0a);
   };
@@ -137,88 +140,99 @@ export function buildEscPosReceiptBytes(
   const boldOn = () => pushBytes(ESC, 0x45, 0x01);
   const boldOff = () => pushBytes(ESC, 0x45, 0x00);
 
-  pushBytes(ESC, 0x40);
+  if (!options?.skipInit) {
+    pushBytes(ESC, 0x40); // Initialize printer
+  }
+  pushBytes(ESC, 0x4d, 0x00); // Select standard Font A (fixed-width 12x24)
 
   // Header
   alignCenter();
   boldOn();
   for (const l of wrapLine(tpl.storeName || brand.name || 'Bakery', cols)) {
-    pushText(l);
+    pushRawAsciiLine(l);
   }
   boldOff();
   if (tpl.address || brand.address) {
     for (const l of wrapLine(tpl.address || brand.address, cols)) {
-      pushText(l);
+      pushRawAsciiLine(l);
     }
   }
   if (tpl.phoneOrCode) {
-    pushText(tpl.phoneOrCode);
+    for (const l of wrapLine(tpl.phoneOrCode, cols)) {
+      pushRawAsciiLine(l);
+    }
   }
-  pushText(divider);
+  alignLeft();
+  pushRawAsciiLine(divider);
 
   // Two-column metadata block
-  alignLeft();
   const { dateStr, timeStr } = formatReceiptDateParts(receipt.date);
   const rightTop = tpl.showCashier && tpl.cashierName ? tpl.cashierName : '';
-  pushText(formatEscPosRow(dateStr, rightTop, cols));
-  pushText(formatEscPosRow(timeStr || '-', receipt.customer, cols));
+  pushRawAsciiLine(formatEscPosRow(dateStr, rightTop, cols));
+  pushRawAsciiLine(formatEscPosRow(timeStr || '-', receipt.customer, cols));
   const dueOrPhone = receipt.dueDate
     ? `Ambil: ${receipt.dueDate}`
     : receipt.customerPhone || '';
-  pushText(formatEscPosRow(`No.${receipt.id}`, dueOrPhone, cols));
-  pushText(divider);
+  pushRawAsciiLine(formatEscPosRow(`No.${receipt.id}`, dueOrPhone, cols));
+  pushRawAsciiLine(divider);
 
   // Items
   for (const item of receipt.items) {
     boldOn();
     for (const nameLine of wrapLine(item.name, cols)) {
-      pushText(nameLine);
+      pushRawAsciiLine(nameLine);
     }
     boldOff();
     const qtyUnit = `${item.qty} x ${formatUnitNumber(item.price)}`;
     const lineTotal = formatRupiah(Number(item.price) * Number(item.qty));
-    pushText(formatEscPosRow(qtyUnit, lineTotal, cols));
+    pushRawAsciiLine(formatEscPosRow(qtyUnit, lineTotal, cols));
   }
-  pushText(divider);
+  pushRawAsciiLine(divider);
 
   // Totals
   if (receipt.discount > 0) {
-    pushText(formatEscPosRow('Subtotal', formatRupiah(receipt.subtotal), cols));
-    pushText(formatEscPosRow('Diskon', `-${formatRupiah(receipt.discount)}`, cols));
+    pushRawAsciiLine(formatEscPosRow('Subtotal', formatRupiah(receipt.subtotal), cols));
+    pushRawAsciiLine(formatEscPosRow('Diskon', `-${formatRupiah(receipt.discount)}`, cols));
   }
   boldOn();
-  pushText(formatEscPosRow('Total', formatRupiah(receipt.total), cols));
+  pushRawAsciiLine(formatEscPosRow('Total', formatRupiah(receipt.total), cols));
   boldOff();
 
   if (receipt.paidAmount !== undefined) {
     const remain = Math.max(0, Number(receipt.total) - Number(receipt.paidAmount));
-    pushText(formatEscPosRow(`Bayar (${receipt.payment})`, formatRupiah(receipt.paidAmount), cols));
+    pushRawAsciiLine(
+      formatEscPosRow(`Bayar (${receipt.payment})`, formatRupiah(receipt.paidAmount), cols)
+    );
     boldOn();
-    pushText(formatEscPosRow('Sisa', formatRupiah(remain), cols));
+    pushRawAsciiLine(formatEscPosRow('Sisa', formatRupiah(remain), cols));
     boldOff();
   } else if (receipt.cashReceived !== undefined && receipt.cashReceived > 0) {
-    pushText(formatEscPosRow(`Bayar (${receipt.payment})`, formatRupiah(receipt.cashReceived), cols));
-    pushText(formatEscPosRow('Kembali', formatRupiah(receipt.change || 0), cols));
+    pushRawAsciiLine(
+      formatEscPosRow(`Bayar (${receipt.payment})`, formatRupiah(receipt.cashReceived), cols)
+    );
+    pushRawAsciiLine(formatEscPosRow('Kembali', formatRupiah(receipt.change || 0), cols));
   } else {
-    pushText(formatEscPosRow(`Bayar (${receipt.payment})`, formatRupiah(receipt.total), cols));
-    pushText(formatEscPosRow('Kembali', 'Rp 0', cols));
+    pushRawAsciiLine(
+      formatEscPosRow(`Bayar (${receipt.payment})`, formatRupiah(receipt.total), cols)
+    );
+    pushRawAsciiLine(formatEscPosRow('Kembali', 'Rp 0', cols));
   }
 
   if (receipt.note) {
-    pushText(divider);
+    pushRawAsciiLine(divider);
     for (const l of wrapLine(`Catatan: ${receipt.note}`, cols)) {
-      pushText(l);
+      pushRawAsciiLine(l);
     }
   }
 
   if (tpl.footerTitle || tpl.footerSubtitle) {
-    pushText('');
+    bytes.push(0x0a);
     alignCenter();
     if (tpl.footerTitle) {
-      for (const l of wrapLine(tpl.footerTitle, cols)) pushText(l);
+      for (const l of wrapLine(tpl.footerTitle, cols)) pushRawAsciiLine(l);
     }
     if (tpl.footerSubtitle) {
-      for (const l of wrapLine(tpl.footerSubtitle, cols)) pushText(l);
+      for (const l of wrapLine(tpl.footerSubtitle, cols)) pushRawAsciiLine(l);
     }
   }
 
@@ -226,6 +240,108 @@ export function buildEscPosReceiptBytes(
   pushBytes(GS, 0x56, 0x42, 0x00);
 
   return new Uint8Array(bytes);
+}
+
+/**
+ * Converts RGBA pixel buffer into ESC/POS `GS v 0` raster bands (`0x1D 0x76 0x30 0x00`).
+ * Pure function so it can be unit-tested deterministically without DOM canvas.
+ */
+export function rgbaToEscPosRasterBands(
+  rgba: Uint8ClampedArray | Uint8Array,
+  width: number,
+  height: number,
+  options?: {
+    bandHeight?: number;
+    threshold?: number;
+    ditherUntilY?: number;
+  }
+): Uint8Array[] {
+  const alignedWidth = Math.floor(width / 8) * 8;
+  if (alignedWidth <= 0 || height <= 0) return [];
+
+  const widthBytes = alignedWidth / 8;
+  const bandHeight = Math.max(8, options?.bandHeight ?? 24);
+  const threshold = options?.threshold ?? 175;
+  const ditherUntilY = options?.ditherUntilY ?? 0;
+
+  // Build grayscale luminance buffer (transparent pixels treated as white 255)
+  const lum = new Float32Array(alignedWidth * height);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < alignedWidth; x += 1) {
+      const idx = (y * width + x) * 4;
+      const a = (rgba[idx + 3] ?? 255) / 255;
+      const r = rgba[idx] ?? 255;
+      const g = rgba[idx + 1] ?? 255;
+      const b = rgba[idx + 2] ?? 255;
+      const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+      lum[y * alignedWidth + x] = gray * a + 255 * (1 - a);
+    }
+  }
+
+  // Apply Floyd-Steinberg dithering to photo/logo header region only so text below stays razor sharp
+  if (ditherUntilY > 0) {
+    const maxDitherY = Math.min(height, ditherUntilY);
+    for (let y = 0; y < maxDitherY; y += 1) {
+      for (let x = 0; x < alignedWidth; x += 1) {
+        const i = y * alignedWidth + x;
+        const oldVal = lum[i];
+        const newVal = oldVal < 145 ? 0 : 255;
+        const err = oldVal - newVal;
+        lum[i] = newVal;
+        if (x + 1 < alignedWidth) lum[i + 1] += (err * 7) / 16;
+        if (y + 1 < maxDitherY) {
+          if (x - 1 >= 0) lum[(y + 1) * alignedWidth + (x - 1)] += (err * 3) / 16;
+          lum[(y + 1) * alignedWidth + x] += (err * 5) / 16;
+          if (x + 1 < alignedWidth) lum[(y + 1) * alignedWidth + (x + 1)] += err / 16;
+        }
+      }
+    }
+  }
+
+  const bands: Uint8Array[] = [];
+  const xL = widthBytes & 0xff;
+  const xH = (widthBytes >> 8) & 0xff;
+
+  for (let startY = 0; startY < height; startY += bandHeight) {
+    const h = Math.min(bandHeight, height - startY);
+    const yL = h & 0xff;
+    const yH = (h >> 8) & 0xff;
+    const band = new Uint8Array(8 + widthBytes * h);
+    band[0] = 0x1d;
+    band[1] = 0x76;
+    band[2] = 0x30;
+    band[3] = 0x00;
+    band[4] = xL;
+    band[5] = xH;
+    band[6] = yL;
+    band[7] = yH;
+
+    let hasInk = false;
+    for (let row = 0; row < h; row += 1) {
+      const y = startY + row;
+      for (let byteIdx = 0; byteIdx < widthBytes; byteIdx += 1) {
+        let b = 0;
+        for (let bit = 0; bit < 8; bit += 1) {
+          const x = byteIdx * 8 + bit;
+          const pixelLum = lum[y * alignedWidth + x];
+          if (pixelLum < threshold) {
+            b |= 1 << (7 - bit);
+            hasInk = true;
+          }
+        }
+        band[8 + row * widthBytes + byteIdx] = b;
+      }
+    }
+
+    if (hasInk) {
+      bands.push(band);
+    } else {
+      // Compact vertical feed instead of transmitting blank white rows
+      bands.push(new Uint8Array([0x1b, 0x4a, Math.min(255, h)]));
+    }
+  }
+
+  return bands;
 }
 
 export function isWebBluetoothSupported(): boolean {
@@ -256,9 +372,10 @@ export function disconnectBluetoothPrinter(): void {
 
 async function writeChunkedEscPos(
   characteristic: BluetoothCharacteristicLike,
-  payload: Uint8Array
+  payload: Uint8Array,
+  chunkSize = 80,
+  delayMs = 25
 ): Promise<void> {
-  const chunkSize = 80;
   for (let offset = 0; offset < payload.length; offset += chunkSize) {
     const chunk = payload.slice(offset, offset + chunkSize);
     if (characteristic.properties?.writeWithoutResponse && characteristic.writeValueWithoutResponse) {
@@ -270,14 +387,336 @@ async function writeChunkedEscPos(
     } else {
       throw new Error('Karakteristik printer Bluetooth tidak mendukung penulisan data.');
     }
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
   }
+}
+
+function wrapCanvasTextLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string[] {
+  const words = (text || '').trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const lines: string[] = [];
+  let line = '';
+  for (const word of words) {
+    const test = line ? `${line} ${word}` : word;
+    if (ctx.measureText(test).width <= maxWidth) {
+      line = test;
+    } else {
+      if (line) lines.push(line);
+      line = word;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+async function buildEscPosGraphicPayload(
+  receipt: ReceiptData,
+  brand: BrandConfig,
+  paperWidth: '58mm' | '80mm',
+  logoUrl?: string,
+  template?: ReceiptTemplateConfig
+): Promise<Uint8Array> {
+  const tpl = template || getDefaultReceiptTemplate(brand);
+  const width = paperWidth === '80mm' ? 576 : 384;
+  const padX = paperWidth === '80mm' ? 16 : 8;
+  const leftX = padX;
+  const rightX = width - padX;
+  const innerW = width - padX * 2;
+  const scale = paperWidth === '80mm' ? 1.25 : 1;
+
+  const fontSans = '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif';
+  const logoImg = tpl.showLogo && logoUrl ? await loadImageElement(logoUrl) : null;
+  const logoSize = Math.round(86 * scale);
+
+  // Measure dynamic height accurately before painting
+  const measureCanvas = document.createElement('canvas');
+  const mCtx = measureCanvas.getContext('2d');
+  if (!mCtx) throw new Error('Canvas tidak tersedia untuk mencetak.');
+
+  let calcY = 12;
+  let ditherUntilY = 0;
+  if (logoImg) {
+    calcY += logoSize + Math.round(14 * scale);
+    ditherUntilY = calcY;
+  }
+
+  mCtx.font = `600 ${Math.round(23 * scale)}px ${fontSans}`;
+  const storeNameLines = wrapCanvasTextLines(
+    mCtx,
+    tpl.storeName || brand.name || 'BakeFlow Bakery',
+    innerW
+  );
+  calcY += Math.max(1, storeNameLines.length) * Math.round(28 * scale);
+
+  mCtx.font = `400 ${Math.round(16 * scale)}px ${fontSans}`;
+  const addrLines =
+    tpl.address || brand.address
+      ? wrapCanvasTextLines(mCtx, tpl.address || brand.address, innerW)
+      : [];
+  calcY += addrLines.length * Math.round(21 * scale);
+
+  const phoneLines = tpl.phoneOrCode
+    ? wrapCanvasTextLines(mCtx, tpl.phoneOrCode, innerW)
+    : [];
+  calcY += phoneLines.length * Math.round(21 * scale);
+
+  calcY += Math.round(28 * scale); // first dashed line
+  calcY += Math.round(23 * scale) * 3; // 3 metadata rows
+  calcY += Math.round(24 * scale); // second dashed line
+
+  mCtx.font = `700 ${Math.round(17 * scale)}px ${fontSans}`;
+  for (const it of receipt.items) {
+    const nameLines = wrapCanvasTextLines(mCtx, it.name, innerW);
+    calcY += Math.max(1, nameLines.length) * Math.round(22 * scale);
+    calcY += Math.round(26 * scale);
+  }
+
+  calcY += Math.round(22 * scale); // third dashed line
+  const summaryRows =
+    (receipt.discount > 0 ? 2 : 0) + 3; // Total + Bayar + Sisa/Kembali
+  calcY += summaryRows * Math.round(24 * scale);
+
+  mCtx.font = `400 ${Math.round(15 * scale)}px ${fontSans}`;
+  const noteLines = receipt.note
+    ? wrapCanvasTextLines(mCtx, `Catatan: ${receipt.note}`, innerW)
+    : [];
+  if (noteLines.length > 0) {
+    calcY += Math.round(18 * scale) + noteLines.length * Math.round(20 * scale);
+  }
+
+  mCtx.font = `400 ${Math.round(16 * scale)}px ${fontSans}`;
+  const f1Lines = tpl.footerTitle ? wrapCanvasTextLines(mCtx, tpl.footerTitle, innerW) : [];
+  const f2Lines = tpl.footerSubtitle ? wrapCanvasTextLines(mCtx, tpl.footerSubtitle, innerW) : [];
+  if (f1Lines.length > 0 || f2Lines.length > 0) {
+    calcY += Math.round(18 * scale) + (f1Lines.length + f2Lines.length) * Math.round(21 * scale);
+  }
+  calcY += 16;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = Math.max(240, calcY);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas tidak tersedia untuk mencetak.');
+
+  // Crisp pure white background & pure black ink for 1-bit thermal printing
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  let y = 12;
+
+  if (logoImg) {
+    const cx = width / 2;
+    const cy = y + logoSize / 2;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, logoSize / 2, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(logoImg, cx - logoSize / 2, y, logoSize, logoSize);
+    ctx.restore();
+    y += logoSize + Math.round(14 * scale);
+  }
+
+  ctx.fillStyle = '#000000';
+  ctx.textAlign = 'center';
+  ctx.font = `600 ${Math.round(23 * scale)}px ${fontSans}`;
+  for (const line of storeNameLines) {
+    y += Math.round(22 * scale);
+    ctx.fillText(line, width / 2, y);
+    y += Math.round(6 * scale);
+  }
+
+  ctx.font = `400 ${Math.round(16 * scale)}px ${fontSans}`;
+  for (const line of addrLines) {
+    y += Math.round(16 * scale);
+    ctx.fillText(line, width / 2, y);
+    y += Math.round(5 * scale);
+  }
+  for (const line of phoneLines) {
+    y += Math.round(16 * scale);
+    ctx.fillText(line, width / 2, y);
+    y += Math.round(5 * scale);
+  }
+
+  const drawDashed = (lineY: number) => {
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.moveTo(leftX, lineY);
+    ctx.lineTo(rightX, lineY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  };
+
+  y += Math.round(12 * scale);
+  drawDashed(y);
+  y += Math.round(20 * scale);
+
+  // Two-column metadata
+  const { dateStr, timeStr } = formatReceiptDateParts(receipt.date);
+  ctx.font = `400 ${Math.round(16 * scale)}px ${fontSans}`;
+
+  ctx.textAlign = 'left';
+  ctx.fillText(dateStr, leftX, y);
+  ctx.textAlign = 'right';
+  if (tpl.showCashier && tpl.cashierName) {
+    ctx.fillText(tpl.cashierName, rightX, y);
+  }
+  y += Math.round(23 * scale);
+
+  ctx.textAlign = 'left';
+  ctx.fillText(timeStr || '-', leftX, y);
+  ctx.textAlign = 'right';
+  ctx.fillText(receipt.customer, rightX, y);
+  y += Math.round(23 * scale);
+
+  ctx.textAlign = 'left';
+  ctx.fillText(`No.${receipt.id}`, leftX, y);
+  ctx.textAlign = 'right';
+  if (receipt.dueDate) {
+    ctx.fillText(`Ambil: ${receipt.dueDate}`, rightX, y);
+  } else if (receipt.customerPhone) {
+    ctx.fillText(receipt.customerPhone, rightX, y);
+  }
+  y += Math.round(12 * scale);
+
+  drawDashed(y);
+  y += Math.round(22 * scale);
+
+  // Items
+  for (const it of receipt.items) {
+    ctx.textAlign = 'left';
+    ctx.font = `700 ${Math.round(17 * scale)}px ${fontSans}`;
+    const nameLines = wrapCanvasTextLines(ctx, it.name, innerW);
+    for (const nl of nameLines) {
+      ctx.fillText(nl, leftX, y);
+      y += Math.round(22 * scale);
+    }
+
+    ctx.font = `400 ${Math.round(16.5 * scale)}px ${fontSans}`;
+    ctx.fillText(`${it.qty} x ${formatUnitNumber(it.price)}`, leftX, y);
+    ctx.textAlign = 'right';
+    ctx.fillText(formatRupiah(Number(it.price) * Number(it.qty)), rightX, y);
+    y += Math.round(25 * scale);
+  }
+
+  y -= Math.round(6 * scale);
+  drawDashed(y);
+  y += Math.round(22 * scale);
+
+  const drawRow = (label: string, val: string, bold = false) => {
+    ctx.font = `${bold ? '700' : '400'} ${Math.round(17 * scale)}px ${fontSans}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(label, leftX, y);
+    ctx.textAlign = 'right';
+    ctx.fillText(val, rightX, y);
+    y += Math.round(24 * scale);
+  };
+
+  if (receipt.discount > 0) {
+    drawRow('Subtotal', formatRupiah(receipt.subtotal));
+    drawRow('Diskon', `-${formatRupiah(receipt.discount)}`);
+  }
+  drawRow('Total', formatRupiah(receipt.total), true);
+
+  if (receipt.paidAmount !== undefined) {
+    const remain = Math.max(0, Number(receipt.total) - Number(receipt.paidAmount));
+    drawRow(`Bayar (${receipt.payment})`, formatRupiah(receipt.paidAmount));
+    drawRow('Sisa', formatRupiah(remain), remain > 0);
+  } else {
+    const paidVal =
+      receipt.cashReceived && receipt.cashReceived > 0 ? receipt.cashReceived : receipt.total;
+    drawRow(`Bayar (${receipt.payment})`, formatRupiah(paidVal));
+    drawRow('Kembali', formatRupiah(receipt.change || 0));
+  }
+
+  if (noteLines.length > 0) {
+    y += Math.round(4 * scale);
+    drawDashed(y);
+    y += Math.round(18 * scale);
+    ctx.textAlign = 'left';
+    ctx.font = `400 ${Math.round(15 * scale)}px ${fontSans}`;
+    for (const nl of noteLines) {
+      ctx.fillText(nl, leftX, y);
+      y += Math.round(20 * scale);
+    }
+  }
+
+  if (f1Lines.length > 0 || f2Lines.length > 0) {
+    y += Math.round(16 * scale);
+    ctx.textAlign = 'center';
+    ctx.font = `400 ${Math.round(16 * scale)}px ${fontSans}`;
+    for (const fl of f1Lines) {
+      ctx.fillText(fl, width / 2, y);
+      y += Math.round(21 * scale);
+    }
+    for (const fl of f2Lines) {
+      ctx.fillText(fl, width / 2, y);
+      y += Math.round(21 * scale);
+    }
+  }
+
+  const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const bands = rgbaToEscPosRasterBands(imgData.data, canvas.width, canvas.height, {
+    bandHeight: 24,
+    threshold: 175,
+    ditherUntilY,
+  });
+
+  const chunks: number[] = [0x1b, 0x40]; // ESC @ initialize
+  for (const band of bands) {
+    for (let i = 0; i < band.length; i += 1) chunks.push(band[i]);
+  }
+  chunks.push(0x0a, 0x0a, 0x0a, 0x0a); // Paper feed before tear
+  chunks.push(0x1d, 0x56, 0x42, 0x00); // GS V 66 0 cut
+  return new Uint8Array(chunks);
+}
+
+async function buildEscPosLogoHeaderBytes(logoUrl?: string): Promise<Uint8Array | null> {
+  if (!logoUrl) return null;
+  const img = await loadImageElement(logoUrl);
+  if (!img) return null;
+
+  const size = 128; // Must be divisible by 8
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, size, size);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(size / 2, size / 2, size / 2 - 2, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.drawImage(img, 0, 0, size, size);
+  ctx.restore();
+
+  const imgData = ctx.getImageData(0, 0, size, size);
+  const bands = rgbaToEscPosRasterBands(imgData.data, size, size, {
+    bandHeight: 32,
+    threshold: 165,
+    ditherUntilY: size,
+  });
+
+  const out: number[] = [0x1b, 0x40, 0x1b, 0x61, 0x01]; // Init + center align
+  for (const b of bands) {
+    for (let i = 0; i < b.length; i += 1) out.push(b[i]);
+  }
+  out.push(0x0a);
+  return new Uint8Array(out);
 }
 
 export async function printViaWebBluetooth(
   receipt: ReceiptData,
   brand: BrandConfig,
   paperWidth: '58mm' | '80mm' = '58mm',
+  logoUrl?: string,
   template?: ReceiptTemplateConfig
 ): Promise<{ printerName: string }> {
   const nav = navigator as Navigator & {
@@ -340,8 +779,28 @@ export async function printViaWebBluetooth(
     char = foundChar;
   }
 
-  const escpos = buildEscPosReceiptBytes(receipt, brand, paperWidth, template);
-  await writeChunkedEscPos(char, escpos);
+  const tpl = template || getDefaultReceiptTemplate(brand);
+  const mode = tpl.bluetoothPrintMode ?? 'graphic';
+
+  let payload: Uint8Array;
+  if (mode === 'graphic') {
+    payload = await buildEscPosGraphicPayload(receipt, brand, paperWidth, logoUrl, tpl);
+  } else {
+    const logoHeader = tpl.showLogo ? await buildEscPosLogoHeaderBytes(logoUrl) : null;
+    const textBody = buildEscPosReceiptBytes(receipt, brand, paperWidth, tpl, {
+      skipInit: Boolean(logoHeader),
+    });
+    if (logoHeader) {
+      const merged = new Uint8Array(logoHeader.length + textBody.length);
+      merged.set(logoHeader, 0);
+      merged.set(textBody, logoHeader.length);
+      payload = merged;
+    } else {
+      payload = textBody;
+    }
+  }
+
+  await writeChunkedEscPos(char, payload);
   return { printerName: device.name || 'Printer Bluetooth' };
 }
 
@@ -430,7 +889,7 @@ export function buildPrintableReceiptHtml(
 <body>
   <div class="header">
     <div class="brand">
-      ${safeLogo ? `<img src="${safeLogo}" alt="Logo" />` : ''}
+      ${safeLogo ? `<img src="${safeLogo}" referrerpolicy="no-referrer" alt="Logo" />` : ''}
       <div>
         <h1>${safeName}</h1>
         ${safeAddr ? `<p>${safeAddr}</p>` : ''}
@@ -506,23 +965,23 @@ export function buildPrintableReceiptHtml(
 <meta charset="utf-8" />
 <title>Struk ${safeId}</title>
 <style>
-  @page { size: ${pageWidth} auto; margin: 3mm; }
+  @page { size: ${pageWidth} auto; margin: 2mm; }
   * { box-sizing: border-box; }
-  body { font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif; width: ${pageWidth}; margin: 0 auto; padding: 8px 6px; color: #111827; font-size: ${format === '58mm' ? '10px' : '11.5px'}; line-height: 1.45; font-variant-numeric: tabular-nums; }
+  body { font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif; width: ${pageWidth}; margin: 0 auto; padding: 6px 4px; color: #111827; font-size: ${format === '58mm' ? '10px' : '11.5px'}; line-height: 1.45; font-variant-numeric: tabular-nums; }
   .center { text-align: center; }
-  .hr { border-top: 1px dashed #6b7280; margin: 8px 0; }
-  .row { display: flex; justify-content: space-between; gap: 8px; }
+  .hr { border-top: 1px dashed #6b7280; margin: 7px 0; }
+  .row { width: 100%; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
   .item { margin: 5px 0; }
   .item-name { font-weight: 700; color: #111827; }
-  img.logo { width: 54px; height: 54px; border-radius: 9999px; object-fit: cover; margin: 0 auto 6px; display: block; }
+  img.logo { width: 52px; height: 52px; border-radius: 9999px; object-fit: cover; margin: 0 auto 6px; display: block; }
   .store-name { font-size: ${format === '58mm' ? '14px' : '16px'}; font-weight: 600; color: #111827; }
   .store-sub { font-size: ${format === '58mm' ? '10px' : '11px'}; color: #374151; }
-  .footer { text-align: center; margin-top: 14px; font-size: ${format === '58mm' ? '10px' : '11px'}; color: #111827; }
+  .footer { text-align: center; margin-top: 12px; font-size: ${format === '58mm' ? '10px' : '11px'}; color: #111827; }
 </style>
 </head>
 <body>
   <div class="center">
-    ${safeLogo ? `<img class="logo" src="${safeLogo}" alt="Logo" />` : ''}
+    ${safeLogo ? `<img class="logo" referrerpolicy="no-referrer" src="${safeLogo}" alt="Logo" />` : ''}
     <div class="store-name">${safeName}</div>
     ${safeAddr ? `<div class="store-sub">${safeAddr}</div>` : ''}
     ${safePhoneOrCode ? `<div class="store-sub">${safePhoneOrCode}</div>` : ''}
@@ -546,6 +1005,30 @@ export function buildPrintableReceiptHtml(
   ${safeFooter1 || safeFooter2 ? `<div class="footer">${safeFooter1 ? `<div>${safeFooter1}</div>` : ''}${safeFooter2 ? `<div>${safeFooter2}</div>` : ''}</div>` : ''}
 </body>
 </html>`;
+}
+
+function waitForIframeImages(doc: Document | null, maxWaitMs = 1500): Promise<void> {
+  if (!doc) return Promise.resolve();
+  const imgs = Array.from(doc.querySelectorAll('img'));
+  if (imgs.length === 0) return Promise.resolve();
+
+  const imgPromises = imgs.map(
+    (img) =>
+      new Promise<void>((resolve) => {
+        if (img.complete) {
+          resolve();
+          return;
+        }
+        const done = () => resolve();
+        img.addEventListener('load', done, { once: true });
+        img.addEventListener('error', done, { once: true });
+      })
+  );
+
+  return Promise.race([
+    Promise.all(imgPromises).then(() => undefined),
+    new Promise<void>((resolve) => setTimeout(resolve, maxWaitMs)),
+  ]);
 }
 
 export function printReceiptDirectIframe(
@@ -581,11 +1064,13 @@ export function printReceiptDirectIframe(
           window.print();
           return;
         }
-        win.focus();
-        setTimeout(() => {
-          win.print();
-          setTimeout(cleanup, 1500);
-        }, 120);
+        void waitForIframeImages(iframe.contentDocument).then(() => {
+          win.focus();
+          setTimeout(() => {
+            win.print();
+            setTimeout(cleanup, 1500);
+          }, 80);
+        });
       } catch {
         cleanup();
         window.print();
@@ -607,6 +1092,7 @@ function loadImageElement(src: string): Promise<HTMLImageElement | null> {
     }
     const img = new Image();
     img.crossOrigin = 'anonymous';
+    img.referrerPolicy = 'no-referrer';
     img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
     img.src = src;
@@ -629,7 +1115,9 @@ export async function renderReceiptPngBlob(
   const logoSpace = logoImg ? 82 : 0;
   const extraHeader = (tpl.address || brand.address ? 22 : 0) + (tpl.phoneOrCode ? 22 : 0);
   const footerSpace =
-    (tpl.footerTitle ? 22 : 0) + (tpl.footerSubtitle ? 22 : 0) + (tpl.footerTitle || tpl.footerSubtitle ? 28 : 0);
+    (tpl.footerTitle ? 22 : 0) +
+    (tpl.footerSubtitle ? 22 : 0) +
+    (tpl.footerTitle || tpl.footerSubtitle ? 28 : 0);
   const noteSpace = receipt.note ? 36 : 0;
   const discountSpace = receipt.discount > 0 ? 48 : 0;
   const height = Math.max(

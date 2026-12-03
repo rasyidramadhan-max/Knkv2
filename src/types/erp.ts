@@ -196,6 +196,7 @@ export interface ReceiptTemplateConfig {
   sawtoothEdge: boolean;
   footerTitle: string;
   footerSubtitle: string;
+  bluetoothPrintMode?: 'graphic' | 'text';
 }
 
 export interface ToastMessage {
